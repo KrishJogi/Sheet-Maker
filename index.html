@@ -106,6 +106,12 @@
 
       <!-- Header Utility & Quick Jump Controls -->
       <div class="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <!-- Persistent Google Sheets Connection Status Pill -->
+        <button type="button" id="gsheetHeaderBtn" title="Configure Google Sheets Link & Auto-Sync" class="min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/40 text-[10px] sm:text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition active:scale-95">
+          <span id="gsheetHeaderDot" class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span>
+          <span id="gsheetHeaderLabel" class="truncate max-w-[6.2rem] sm:max-w-[9rem]">Sheet: Not Linked</span>
+        </button>
+
         <select id="langSelect" aria-label="Voice language" class="min-h-[32px] sm:min-h-[34px] bg-slate-800 hover:bg-slate-700 text-slate-100 text-[11px] sm:text-xs font-bold px-1.5 sm:px-2 py-0.5 sm:py-1 rounded-lg border border-slate-600 focus:outline-none focus:border-indigo-400 cursor-pointer max-w-[5.2rem] sm:max-w-none truncate">
           <option value="en-IN">English</option>
           <option value="hi-IN">हिन्दी</option>
@@ -326,6 +332,9 @@
 
           <!-- Sheet Export Actions -->
           <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" id="gsheetQuickSyncBtn" class="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-extrabold transition shadow-sm active:scale-95" title="Sync now or open Google Sheets connection">
+              ☁️ Sync Sheet
+            </button>
             <button type="button" id="copySheetsBtn" class="min-h-[40px] px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold transition shadow-sm active:scale-95" title="Copy 1-row-per-packet summary to paste directly into Google Sheets">
               📋 Copy Summary
             </button>
@@ -786,6 +795,123 @@
     </div>
   </div>
 
+  <!-- Persistent Google Sheets Sync & Setup Modal -->
+  <div id="gsheetModal" class="fixed inset-0 bg-slate-950/85 backdrop-blur-sm z-50 hidden items-center justify-center p-3 sm:p-4 overflow-y-auto">
+    <div class="bg-slate-900 text-white rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden border border-slate-700 my-auto flex flex-col max-h-[92vh]">
+
+      <!-- Modal Header -->
+      <div class="bg-slate-950 px-4 py-3.5 flex items-center justify-between gap-2 border-b border-slate-800 shrink-0">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-base shrink-0">📊</div>
+          <div class="min-w-0">
+            <h2 class="text-sm sm:text-base font-extrabold leading-tight truncate">Google Sheets Live Link</h2>
+            <p class="text-[11px] text-slate-400 truncate">Stays permanently linked on this device until you change or disconnect</p>
+          </div>
+        </div>
+        <button type="button" id="closeGsheetModalBtn" class="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-extrabold border border-slate-600 shrink-0 transition">
+          ✕ Close
+        </button>
+      </div>
+
+      <!-- Scrollable Body -->
+      <div class="p-4 overflow-y-auto space-y-4">
+
+        <!-- Connection Status Banner -->
+        <div id="gsheetModalStatusCard" class="p-3 rounded-xl bg-slate-950 border border-slate-700 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span id="gsheetModalStatusDot" class="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0"></span>
+            <div class="min-w-0">
+              <div id="gsheetModalStatusTitle" class="text-xs sm:text-sm font-extrabold text-white">Not Linked Yet</div>
+              <div id="gsheetModalStatusSub" class="text-[11px] text-slate-400 truncate">Paste your Google Apps Script Web App URL below once.</div>
+            </div>
+          </div>
+          <span id="gsheetPendingBadge" class="hidden px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-extrabold">
+            Sync Queued
+          </span>
+        </div>
+
+        <!-- Web App URL Form -->
+        <form id="gsheetConnectForm" class="space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <label for="gsheetUrlInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-300">
+              Apps Script Web App URL
+            </label>
+            <span class="text-[10px] font-bold text-emerald-300">Saved in Browser Storage</span>
+          </div>
+
+          <input
+            id="gsheetUrlInput"
+            type="url"
+            required
+            placeholder="https://script.google.com/macros/s/.../exec"
+            class="mono w-full min-h-[46px] text-xs sm:text-sm font-bold px-3 py-2.5 rounded-xl border-2 border-slate-700 focus:outline-none focus:border-emerald-400 bg-slate-950 text-white placeholder-slate-500"
+          />
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="submit" id="gsheetConnectTestBtn" class="min-h-[44px] flex-1 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold shadow-sm transition active:scale-95">
+              🔗 Connect &amp; Test
+            </button>
+            <button type="button" id="gsheetChangeLinkBtn" class="hidden min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/40 text-xs font-extrabold transition active:scale-95">
+              ✎ Change Link
+            </button>
+            <button type="button" id="gsheetDisconnectBtn" class="hidden min-h-[44px] px-3.5 py-2 rounded-xl bg-rose-950/80 hover:bg-rose-900 text-rose-200 border border-rose-600/50 text-xs font-extrabold transition active:scale-95">
+              Disconnect
+            </button>
+          </div>
+        </form>
+
+        <!-- Auto-Sync & Manual Sync Controls -->
+        <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="text-xs sm:text-sm font-extrabold text-white">Auto-Sync on Every Entry</div>
+              <div class="text-[11px] text-slate-400">Syncs Raw_Log &amp; Party_Bill ~1.2s after taps, voice, edits, or imports (with offline retry)</div>
+            </div>
+            <label class="inline-flex items-center cursor-pointer shrink-0">
+              <input id="gsheetAutoSyncCheck" type="checkbox" checked class="w-5 h-5 accent-emerald-500 cursor-pointer" />
+            </label>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-800">
+            <button type="button" id="gsheetPushNowBtn" class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-95">
+              <span>⬆️</span>
+              <span>Push All to Sheet Now</span>
+            </button>
+            <button type="button" id="gsheetPullNowBtn" class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-500/40 text-xs font-extrabold flex items-center justify-center gap-1.5 transition active:scale-95">
+              <span>⬇️</span>
+              <span>Pull from Sheet</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- 4-Step Setup Guide + Copy Ready-to-Use Code.gs -->
+        <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-extrabold uppercase tracking-wider text-amber-300">One-Time 4-Step Setup</span>
+            <button type="button" id="copyAppsScriptCodeBtn" class="min-h-[36px] px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold shadow-sm transition active:scale-95">
+              📋 Copy Ready-to-Use Apps Script Code
+            </button>
+          </div>
+
+          <ol class="list-decimal list-inside text-xs text-slate-300 space-y-1.5 leading-relaxed">
+            <li>Open your Google Sheet and click <strong class="text-white">Extensions → Apps Script</strong>.</li>
+            <li>Delete any existing code, paste the copied <code class="mono text-emerald-300">Code.gs</code>, and click <strong class="text-white">Save</strong>.</li>
+            <li>Click <strong class="text-white">Deploy → New deployment</strong> → Select type <strong class="text-white">Web app</strong> → Set <em>Execute as</em>: <strong class="text-emerald-300">Me</strong> and <em>Who has access</em>: <strong class="text-emerald-300">Anyone</strong> → Click <strong class="text-white">Deploy</strong>.</li>
+            <li>Copy the <code class="mono text-sky-300">https://script.google.com/macros/s/.../exec</code> URL, paste it above, and click <strong class="text-emerald-300">Connect &amp; Test</strong>.</li>
+          </ol>
+
+          <details class="pt-1">
+            <summary class="text-[11px] font-bold text-slate-400 hover:text-slate-200 cursor-pointer select-none">
+              Preview Code.gs script (creates Raw_Log &amp; Party_Bill tabs)
+            </summary>
+            <pre id="appsScriptPreviewBox" class="mono mt-2 p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[10px] text-slate-300 overflow-x-auto max-h-40 select-all"></pre>
+          </details>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
   <!-- Hidden textarea fallback for reliable clipboard copying -->
   <textarea id="clipboardHelper" class="sr-only" aria-hidden="true"></textarea>
 
@@ -796,54 +922,201 @@
     const STORAGE_KEY = 'vaarlog_floor_state_v1';
     const LEARNED_ALIASES_KEY = 'vaarlog_learned_aliases_v1';
     const PARTY_BILL_PREFS_KEY = 'vaarlog_party_bill_prefs_v1';
+    const GSHEET_URL_KEY = 'vaarlog_gsheet_url_v1';
+    const GSHEET_META_KEY = 'vaarlog_gsheet_meta_v1';
+    const GSHEET_PENDING_KEY = 'vaarlog_gsheet_pending_v1';
     const CATEGORY_SEQUENCE = ['1 Vaar', '2 Vaar', '3 Vaar', '4 Vaar Allover', '4 Vaar Border'];
 
-    // Empty initial state on first launch (no seed data)
+    // Persistent Google Sheets Sync State (never cleared by Clear All Data or Imports)
+    const gsheetState = {
+      url: '',
+      autoSync: true,
+      lastSyncedAt: '',
+      isSyncing: false,
+      hasPending: false,
+      lastError: ''
+    };
+
+    let gsheetDebounceTimer = null;
+    let gsheetRetryTimer = null;
+
+    // Ready-to-Use Google Apps Script (Code.gs) for Raw_Log & Party_Bill tabs
+    const APPS_SCRIPT_TEMPLATE = `/**
+ * VaarLog — Google Apps Script Web App Connector
+ * Automatically creates & updates 'Raw_Log' and 'Party_Bill' tabs.
+ * Deploy as Web App: Execute as = Me | Who has access = Anyone
+ */
+
+function doGet(e) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : 'ping';
+
+  if (action === 'pull') {
+    var rawSheet = ss.getSheetByName('Raw_Log');
+    var rows = [];
+    if (rawSheet && rawSheet.getLastRow() > 1) {
+      var values = rawSheet.getDataRange().getValues();
+      var headers = values[0];
+      for (var i = 1; i < values.length; i++) {
+        var obj = {};
+        for (var c = 0; c < headers.length; c++) {
+          obj[String(headers[c]).trim()] = values[i][c];
+        }
+        rows.push(obj);
+      }
+    }
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: true, sheetName: ss.getName(), rows: rows }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  return ContentService
+    .createTextOutput(JSON.stringify({
+      ok: true,
+      app: 'VaarLog',
+      sheetName: ss.getName(),
+      timestamp: new Date().toISOString()
+    }))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doPost(e) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var payload = JSON.parse(e.postData.contents || '{}');
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    // 1. Update Raw_Log tab (1 row per packet summary)
+    var rawSheet = ss.getSheetByName('Raw_Log') || ss.insertSheet('Raw_Log');
+    rawSheet.clearContents();
+    var rawHeaders = [
+      'ID', 'Timestamp', 'Main #', 'Packet #', 'Category/Material', 'Width',
+      '1 Vaar', '2 Vaar', '3 Vaar', '4 Vaar Allover', '4 Vaar Border', 'Total Pieces'
+    ];
+    var rawRows = Array.isArray(payload.rawRows) ? payload.rawRows : [];
+    var rawMatrix = [rawHeaders];
+    for (var i = 0; i < rawRows.length; i++) {
+      var r = rawRows[i];
+      rawMatrix.push([
+        r.id || (i + 1),
+        r.timestamp || '',
+        r.mainPkg || '',
+        r.subPkg || '',
+        r.material || 'Regular',
+        r.width || '58"',
+        Number(r.v1) || 0,
+        Number(r.v2) || 0,
+        Number(r.v3) || 0,
+        Number(r.v4All) || 0,
+        Number(r.v4Brd) || 0,
+        Number(r.total) || 0
+      ]);
+    }
+    rawSheet.getRange(1, 1, rawMatrix.length, rawHeaders.length).setValues(rawMatrix);
+    rawSheet.getRange(1, 1, 1, rawHeaders.length).setFontWeight('bold');
+
+    // 2. Update Party_Bill tab (Grouped by B NO & ITEM with live Excel/Sheet formulas)
+    var billSheet = ss.getSheetByName('Party_Bill') || ss.insertSheet('Party_Bill');
+    billSheet.clearContents();
+    var billBlocks = Array.isArray(payload.partyBillBlocks) ? payload.partyBillBlocks : [];
+    var aoa = [];
+    var amountRows = [];
+
+    for (var b = 0; b < billBlocks.length; b++) {
+      var blk = billBlocks[b];
+      aoa.push(['B NO', 'ITEM', '1 YARD', '2 YARD', '3 YARD', '4 YARD', 'AMOUNT']);
+      var firstRow = aoa.length + 1;
+      var items = Array.isArray(blk.rows) ? blk.rows : [];
+      for (var k = 0; k < items.length; k++) {
+        var it = items[k];
+        aoa.push([it.bNo || '', blk.item || '', Number(it.y1) || 0, Number(it.y2) || 0, Number(it.y3) || 0, Number(it.y4) || 0, '']);
+      }
+      var lastRow = Math.max(firstRow, aoa.length);
+      var sumRow = aoa.length + 1;
+      aoa.push([
+        '', 'QTY TOTAL',
+        '=SUM(C' + firstRow + ':C' + lastRow + ')',
+        '=SUM(D' + firstRow + ':D' + lastRow + ')',
+        '=SUM(E' + firstRow + ':E' + lastRow + ')',
+        '=SUM(F' + firstRow + ':F' + lastRow + ')',
+        ''
+      ]);
+      var rates = Array.isArray(blk.rates) ? blk.rates : ['', '', '', ''];
+      var rateRow = aoa.length + 1;
+      aoa.push([
+        '', 'RATE',
+        rates[0] !== null && rates[0] !== '' ? Number(rates[0]) : '',
+        rates[1] !== null && rates[1] !== '' ? Number(rates[1]) : '',
+        rates[2] !== null && rates[2] !== '' ? Number(rates[2]) : '',
+        rates[3] !== null && rates[3] !== '' ? Number(rates[3]) : '',
+        ''
+      ]);
+      var amtRow = aoa.length + 1;
+      aoa.push([
+        '', 'AMOUNT',
+        '=C' + sumRow + '*C' + rateRow,
+        '=D' + sumRow + '*D' + rateRow,
+        '=E' + sumRow + '*E' + rateRow,
+        '=F' + sumRow + '*F' + rateRow,
+        '=SUM(C' + amtRow + ':F' + amtRow + ')'
+      ]);
+      amountRows.push('G' + amtRow);
+      aoa.push(['', '', '', '', '', '', '']);
+    }
+
+    if (aoa.length > 0) {
+      var totalRow = aoa.length + 1;
+      aoa.push(['', '', '', '', 'TOTAL', '', '=' + (amountRows.length ? amountRows.join('+') : '0')]);
+      var lessRow = aoa.length + 1;
+      aoa.push(['', '', '', '', 'LESS BILL AMT', '', Number(payload.lessBillAmt) || 0]);
+      aoa.push(['', '', '', '', 'SHORT GOODS', '', '=G' + totalRow + '+G' + lessRow]);
+      billSheet.getRange(1, 1, aoa.length, 7).setValues(aoa);
+    }
+
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        sheetName: ss.getName(),
+        syncedRows: rawRows.length,
+        timestamp: new Date().toISOString()
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } catch (err) {
+    return ContentService
+      .createTextOutput(JSON.stringify({ ok: false, error: String(err) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
+}`;
+
     const state = {
       mainPkg: '',
       subPkg: 'Direct 1',
       polyester: false,
       inch44: false,
+      audioMode: 'speed',
+      voiceLang: 'en-IN',
+      activeTab: 'summary',
+      batchCounter: 0,
       tapCategory: '1 Vaar',
       tapQty: 1,
       tapClearMode: false,
-      audioMode: 'speed',
-      voiceLang: 'en-IN',
       isListening: false,
       isSpeaking: false,
-      activeTab: 'summary',
-      batchCounter: 0,
       logs: []
     };
 
-    // Party Detail (Bill) Preferences (Rates & Less Bill Amount)
     const partyBillState = {
-      ratesByItem: {}, // e.g. { 'DIGITAL 58"': [null, null, null, null] }
+      ratesByItem: {},
       lessBillAmt: 0
     };
 
-    let pendingImportPayload = null;
     let cachedGroupedRows = [];
+    let pendingImportPayload = null;
     let learnedAliases = {};
     let toastTimer = null;
-
-    function loadPartyBillPrefs() {
-      try {
-        const raw = localStorage.getItem(PARTY_BILL_PREFS_KEY);
-        if (!raw) return;
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === 'object') {
-          if (parsed.ratesByItem && typeof parsed.ratesByItem === 'object') {
-            partyBillState.ratesByItem = parsed.ratesByItem;
-          }
-          if (parsed.lessBillAmt !== undefined && parsed.lessBillAmt !== null) {
-            partyBillState.lessBillAmt = Number(parsed.lessBillAmt) || 0;
-          }
-        }
-      } catch (e) {
-        // Ignore storage errors
-      }
-    }
 
     function savePartyBillPrefs() {
       try {
@@ -856,21 +1129,36 @@
       }
     }
 
-    /**
-     * Displays a non-intrusive status banner in the top corner and auto-hides it.
-     */
-    function showToast(message, tone = 'info') {
+    function loadPartyBillPrefs() {
+      try {
+        const raw = localStorage.getItem(PARTY_BILL_PREFS_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.ratesByItem && typeof parsed.ratesByItem === 'object') {
+            partyBillState.ratesByItem = parsed.ratesByItem;
+          }
+          if (parsed.lessBillAmt !== undefined) {
+            partyBillState.lessBillAmt = parseSheetNum(parsed.lessBillAmt);
+          }
+        }
+      } catch (e) {
+        // Ignore storage errors
+      }
+    }
+
+    function showToast(message, type = 'info') {
       const banner = document.getElementById('toastBanner');
       const textEl = document.getElementById('toastText');
       if (!banner || !textEl) return;
 
-      textEl.textContent = String(message || '');
-      const toneMap = {
-        success: 'bg-emerald-950 text-emerald-100 border border-emerald-500/60',
-        error: 'bg-rose-950 text-rose-100 border border-rose-500/60',
-        info: 'bg-slate-900 text-slate-100 border border-slate-600'
+      textEl.textContent = message;
+      const colorMap = {
+        success: 'bg-emerald-600 text-white border border-emerald-400',
+        error: 'bg-rose-600 text-white border border-rose-400',
+        info: 'bg-slate-800 text-slate-100 border border-slate-600'
       };
-      banner.className = `fixed top-2 inset-x-3 sm:inset-x-auto sm:right-4 sm:max-w-sm z-50 rounded-xl shadow-2xl px-3.5 py-2.5 text-xs sm:text-sm font-bold flex items-center justify-between gap-3 transition-all ${toneMap[tone] || toneMap.info}`;
+      banner.className = `fixed top-2 inset-x-3 sm:inset-x-auto sm:right-4 sm:max-w-sm z-50 rounded-xl shadow-2xl px-3.5 py-2.5 text-xs sm:text-sm font-bold flex items-center justify-between gap-3 transition-all ${colorMap[type] || colorMap.info}`;
       banner.classList.remove('hidden');
 
       if (toastTimer) clearTimeout(toastTimer);
@@ -2498,6 +2786,7 @@
       // Keep Party Detail (Bill) tab synchronized whenever live logs change
       renderPartyBillView();
       saveStateToStorage();
+      scheduleGoogleSheetAutoSync();
     }
 
     function switchSheetTab(tab) {
@@ -2772,6 +3061,7 @@
           partyBillState.ratesByItem[itemKey][cIdx] = raw === '' ? null : parseFloat(raw);
           savePartyBillPrefs();
           updatePartyBillCalculations(buildPartyDetailBlocks());
+          scheduleGoogleSheetAutoSync();
         });
       });
 
@@ -3173,14 +3463,466 @@
     }
 
     // =========================================================================
-    // 8. CONTINUOUS SPEECH RECOGNITION (INSTANT PROCESSING)
+    // 7B. PERSISTENT GOOGLE SHEETS LINKING, AUTO-SYNC & OFFLINE RETRY QUEUE
+    // =========================================================================
+    function loadGoogleSheetSettings() {
+      try {
+        const savedUrl = localStorage.getItem(GSHEET_URL_KEY) || '';
+        gsheetState.url = savedUrl.trim();
+        const metaRaw = localStorage.getItem(GSHEET_META_KEY);
+        if (metaRaw) {
+          const meta = JSON.parse(metaRaw);
+          if (meta && typeof meta === 'object') {
+            gsheetState.autoSync = meta.autoSync !== false;
+            gsheetState.lastSyncedAt = meta.lastSyncedAt ? String(meta.lastSyncedAt) : '';
+          }
+        }
+        const pendingRaw = localStorage.getItem(GSHEET_PENDING_KEY);
+        gsheetState.hasPending = Boolean(pendingRaw);
+      } catch (e) {
+        // Ignore storage errors
+      }
+      updateGoogleSheetStatusUI();
+    }
+
+    function saveGoogleSheetSettings() {
+      try {
+        if (gsheetState.url) {
+          localStorage.setItem(GSHEET_URL_KEY, gsheetState.url);
+        } else {
+          localStorage.removeItem(GSHEET_URL_KEY);
+        }
+        localStorage.setItem(GSHEET_META_KEY, JSON.stringify({
+          autoSync: gsheetState.autoSync,
+          lastSyncedAt: gsheetState.lastSyncedAt
+        }));
+      } catch (e) {
+        // Ignore storage errors
+      }
+      updateGoogleSheetStatusUI();
+    }
+
+    function updateGoogleSheetStatusUI() {
+      const headerBtn = document.getElementById('gsheetHeaderBtn');
+      const headerDot = document.getElementById('gsheetHeaderDot');
+      const headerLabel = document.getElementById('gsheetHeaderLabel');
+
+      const modalDot = document.getElementById('gsheetModalStatusDot');
+      const modalTitle = document.getElementById('gsheetModalStatusTitle');
+      const modalSub = document.getElementById('gsheetModalStatusSub');
+      const pendingBadge = document.getElementById('gsheetPendingBadge');
+
+      const urlInput = document.getElementById('gsheetUrlInput');
+      const connectBtn = document.getElementById('gsheetConnectTestBtn');
+      const changeBtn = document.getElementById('gsheetChangeLinkBtn');
+      const disconnectBtn = document.getElementById('gsheetDisconnectBtn');
+      const autoCheck = document.getElementById('gsheetAutoSyncCheck');
+
+      const isLinked = Boolean(gsheetState.url);
+
+      if (autoCheck) autoCheck.checked = Boolean(gsheetState.autoSync);
+
+      if (!isLinked) {
+        if (headerBtn) {
+          headerBtn.className = 'min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 border border-amber-500/40 text-[10px] sm:text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition active:scale-95';
+        }
+        if (headerDot) headerDot.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0';
+        if (headerLabel) headerLabel.textContent = 'Sheet: Not Linked';
+
+        if (modalDot) modalDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0';
+        if (modalTitle) modalTitle.textContent = 'Sheet: Not Linked';
+        if (modalSub) modalSub.textContent = 'Paste your Google Apps Script Web App URL below once.';
+        if (pendingBadge) pendingBadge.classList.add('hidden');
+
+        if (urlInput) {
+          urlInput.readOnly = false;
+          urlInput.classList.remove('opacity-75');
+        }
+        if (connectBtn) connectBtn.textContent = '🔗 Connect & Test';
+        if (changeBtn) changeBtn.classList.add('hidden');
+        if (disconnectBtn) disconnectBtn.classList.add('hidden');
+        return;
+      }
+
+      // Linked state
+      if (gsheetState.isSyncing) {
+        if (headerBtn) {
+          headerBtn.className = 'min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-sky-950/90 hover:bg-sky-900 text-sky-200 border border-sky-400/60 text-[10px] sm:text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition active:scale-95';
+        }
+        if (headerDot) headerDot.className = 'w-2 h-2 rounded-full bg-sky-400 animate-ping shrink-0';
+        if (headerLabel) headerLabel.textContent = 'Sheet: Syncing...';
+      } else if (gsheetState.hasPending) {
+        if (headerBtn) {
+          headerBtn.className = 'min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-amber-950/90 hover:bg-amber-900 text-amber-200 border border-amber-400/60 text-[10px] sm:text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition active:scale-95';
+        }
+        if (headerDot) headerDot.className = 'w-2 h-2 rounded-full bg-amber-400 shrink-0';
+        if (headerLabel) headerLabel.textContent = 'Sheet: Queued';
+      } else {
+        if (headerBtn) {
+          headerBtn.className = 'min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-emerald-950/90 hover:bg-emerald-900 text-emerald-200 border border-emerald-500/60 text-[10px] sm:text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition active:scale-95';
+        }
+        if (headerDot) headerDot.className = 'w-2 h-2 rounded-full bg-emerald-400 shrink-0';
+        if (headerLabel) {
+          headerLabel.textContent = gsheetState.lastSyncedAt
+            ? `Sheet: Connected (${gsheetState.lastSyncedAt})`
+            : 'Sheet: Connected ●';
+        }
+      }
+
+      if (modalDot) {
+        modalDot.className = gsheetState.hasPending
+          ? 'w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0'
+          : 'w-2.5 h-2.5 rounded-full bg-emerald-400 shrink-0';
+      }
+      if (modalTitle) {
+        modalTitle.textContent = gsheetState.lastSyncedAt
+          ? `Sheet: Connected ● (Last synced ${gsheetState.lastSyncedAt})`
+          : 'Sheet: Connected ● (Permanent Link Active)';
+      }
+      if (modalSub) {
+        modalSub.textContent = gsheetState.lastError
+          ? `Retrying: ${gsheetState.lastError}`
+          : gsheetState.url;
+      }
+      if (pendingBadge) {
+        pendingBadge.classList.toggle('hidden', !gsheetState.hasPending);
+      }
+
+      if (urlInput) {
+        if (document.activeElement !== urlInput) {
+          urlInput.value = gsheetState.url;
+        }
+        urlInput.readOnly = true;
+        urlInput.classList.add('opacity-75');
+      }
+      if (connectBtn) connectBtn.textContent = '🔄 Test Link';
+      if (changeBtn) changeBtn.classList.remove('hidden');
+      if (disconnectBtn) disconnectBtn.classList.remove('hidden');
+    }
+
+    function openGoogleSheetModal() {
+      const modal = document.getElementById('gsheetModal');
+      const preview = document.getElementById('appsScriptPreviewBox');
+      if (preview && !preview.textContent) {
+        preview.textContent = APPS_SCRIPT_TEMPLATE;
+      }
+      updateGoogleSheetStatusUI();
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function closeGoogleSheetModal() {
+      const modal = document.getElementById('gsheetModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    function enableChangeGoogleSheetLink() {
+      const urlInput = document.getElementById('gsheetUrlInput');
+      const connectBtn = document.getElementById('gsheetConnectTestBtn');
+      if (urlInput) {
+        urlInput.readOnly = false;
+        urlInput.classList.remove('opacity-75');
+        urlInput.focus();
+        urlInput.select();
+      }
+      if (connectBtn) connectBtn.textContent = '🔗 Save & Test New Link';
+      showToast('Paste your new Web App URL and click Save & Test', 'info');
+    }
+
+    function disconnectGoogleSheet() {
+      gsheetState.url = '';
+      gsheetState.lastSyncedAt = '';
+      gsheetState.hasPending = false;
+      gsheetState.lastError = '';
+      if (gsheetDebounceTimer) clearTimeout(gsheetDebounceTimer);
+      if (gsheetRetryTimer) clearTimeout(gsheetRetryTimer);
+      try {
+        localStorage.removeItem(GSHEET_URL_KEY);
+        localStorage.removeItem(GSHEET_META_KEY);
+        localStorage.removeItem(GSHEET_PENDING_KEY);
+      } catch (e) {
+        // Ignore storage errors
+      }
+      const urlInput = document.getElementById('gsheetUrlInput');
+      if (urlInput) {
+        urlInput.value = '';
+        urlInput.readOnly = false;
+        urlInput.classList.remove('opacity-75');
+      }
+      updateGoogleSheetStatusUI();
+      showToast('Google Sheet link disconnected', 'info');
+    }
+
+    function buildGoogleSheetSyncPayload() {
+      const grouped = buildGroupedPacketSummary(state.logs);
+      const nowStamp = new Date().toLocaleString('en-IN', { hour12: false });
+
+      const rawRows = grouped.map((g, idx) => ({
+        id: idx + 1,
+        timestamp: nowStamp,
+        mainPkg: g.mainPkg || '',
+        subPkg: g.subPkg || '',
+        material: g.polyester ? 'Polyester' : 'Regular',
+        width: g.inch44 ? '44"' : '58"',
+        v1: g.counts['1 Vaar'] || 0,
+        v2: g.counts['2 Vaar'] || 0,
+        v3: g.counts['3 Vaar'] || 0,
+        v4All: g.counts['4 Vaar Allover'] || 0,
+        v4Brd: g.counts['4 Vaar Border'] || 0,
+        total: g.total || 0
+      }));
+
+      const partyBillBlocks = buildPartyDetailBlocks();
+      const lessBillAmt = parseSheetNum(document.getElementById('partyBillLessInput')?.value ?? partyBillState.lessBillAmt);
+
+      return {
+        action: 'syncAll',
+        updatedAt: new Date().toISOString(),
+        rawRows,
+        partyBillBlocks,
+        lessBillAmt
+      };
+    }
+
+    function savePendingSyncPayload(payload) {
+      try {
+        localStorage.setItem(GSHEET_PENDING_KEY, JSON.stringify(payload));
+        gsheetState.hasPending = true;
+      } catch (e) {
+        // Ignore quota errors
+      }
+      updateGoogleSheetStatusUI();
+    }
+
+    function clearPendingSyncPayload() {
+      try {
+        localStorage.removeItem(GSHEET_PENDING_KEY);
+      } catch (e) {
+        // Ignore errors
+      }
+      gsheetState.hasPending = false;
+      gsheetState.lastError = '';
+      updateGoogleSheetStatusUI();
+    }
+
+    async function pushPayloadToGoogleSheet(payload, silent = true) {
+      if (!gsheetState.url) return false;
+
+      gsheetState.isSyncing = true;
+      updateGoogleSheetStatusUI();
+
+      try {
+        // text/plain avoids CORS preflight OPTIONS on Google Apps Script Web Apps
+        const res = await fetch(gsheetState.url, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: {
+            'Content-Type': 'text/plain;charset=utf-8'
+          },
+          body: JSON.stringify(payload)
+        });
+
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+
+        const text = await res.text();
+        let data = {};
+        try {
+          data = JSON.parse(text);
+        } catch (e) {
+          // If Apps Script returned HTML/opaque success, treat 200 OK as synced
+          data = { ok: true };
+        }
+
+        if (data && data.ok === false) {
+          throw new Error(data.error || 'Apps Script error');
+        }
+
+        gsheetState.isSyncing = false;
+        gsheetState.lastSyncedAt = new Date().toTimeString().slice(0, 5);
+        clearPendingSyncPayload();
+        saveGoogleSheetSettings();
+
+        if (!silent) {
+          showToast(`Synced ${payload.rawRows.length} packet(s) to Google Sheets`, 'success');
+        }
+        return true;
+      } catch (err) {
+        gsheetState.isSyncing = false;
+        gsheetState.lastError = err.message || 'Network offline';
+        savePendingSyncPayload(payload);
+
+        if (!silent) {
+          showToast(`Offline/Error — queued for auto-retry (${gsheetState.lastError})`, 'error');
+        }
+        scheduleRetryFlush();
+        return false;
+      }
+    }
+
+    function scheduleGoogleSheetAutoSync() {
+      if (!gsheetState.url || !gsheetState.autoSync) return;
+      const payload = buildGoogleSheetSyncPayload();
+      savePendingSyncPayload(payload);
+
+      if (gsheetDebounceTimer) clearTimeout(gsheetDebounceTimer);
+      gsheetDebounceTimer = setTimeout(() => {
+        pushPayloadToGoogleSheet(payload, true);
+      }, 1200);
+    }
+
+    function scheduleRetryFlush() {
+      if (gsheetRetryTimer) clearTimeout(gsheetRetryTimer);
+      gsheetRetryTimer = setTimeout(() => {
+        flushPendingGoogleSheetSync(true);
+      }, 10000);
+    }
+
+    async function flushPendingGoogleSheetSync(silent = true) {
+      if (!gsheetState.url) return false;
+      try {
+        const pendingRaw = localStorage.getItem(GSHEET_PENDING_KEY);
+        if (!pendingRaw) return true;
+        const payload = JSON.parse(pendingRaw);
+        return await pushPayloadToGoogleSheet(payload, silent);
+      } catch (e) {
+        return false;
+      }
+    }
+
+    async function handleConnectAndTestGoogleSheet(event) {
+      event.preventDefault();
+      const input = document.getElementById('gsheetUrlInput');
+      const rawUrl = input ? input.value.trim() : '';
+      if (!rawUrl || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(rawUrl)) {
+        showToast('Enter a valid https://script.google.com/macros/s/.../exec URL', 'error');
+        return;
+      }
+
+      gsheetState.url = rawUrl;
+      gsheetState.isSyncing = true;
+      gsheetState.lastError = '';
+      saveGoogleSheetSettings();
+
+      try {
+        const pingUrl = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}action=ping&t=${Date.now()}`;
+        const res = await fetch(pingUrl, { method: 'GET', redirect: 'follow' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const text = await res.text();
+        let data = {};
+        try {
+          data = JSON.parse(text);
+        } catch (e) {
+          throw new Error('Check Web App access is set to "Anyone"');
+        }
+
+        if (!data || data.ok !== true) {
+          throw new Error(data?.error || 'Unexpected response from Apps Script');
+        }
+
+        gsheetState.isSyncing = false;
+        gsheetState.lastSyncedAt = new Date().toTimeString().slice(0, 5);
+        saveGoogleSheetSettings();
+
+        const sheetTitle = data.sheetName ? ` ("${data.sheetName}")` : '';
+        showToast(`Connected permanently to Google Sheet${sheetTitle}!`, 'success');
+
+        // Push current local rows if any exist
+        if (state.logs.length > 0) {
+          await pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), true);
+        }
+      } catch (err) {
+        gsheetState.isSyncing = false;
+        gsheetState.lastError = err.message || 'Connection failed';
+        // Still keep URL saved so user doesn't have to re-paste if offline
+        saveGoogleSheetSettings();
+        showToast(`Link saved, test failed: ${gsheetState.lastError}`, 'error');
+      }
+    }
+
+    async function pullFromGoogleSheet() {
+      if (!gsheetState.url) {
+        openGoogleSheetModal();
+        showToast('Connect your Google Sheet link first', 'info');
+        return;
+      }
+
+      gsheetState.isSyncing = true;
+      updateGoogleSheetStatusUI();
+
+      try {
+        const pullUrl = `${gsheetState.url}${gsheetState.url.includes('?') ? '&' : '?'}action=pull&t=${Date.now()}`;
+        const res = await fetch(pullUrl, { method: 'GET', redirect: 'follow' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const data = await res.json();
+        if (!data || data.ok !== true || !Array.isArray(data.rows)) {
+          throw new Error(data?.error || 'Invalid sheet response');
+        }
+
+        const mappedRows = data.rows.map(r => ({
+          'Main #': r['Main #'] ?? '',
+          'Packet #': r['Packet #'] ?? '',
+          'Polyester': String(r['Category/Material'] || r['Polyester'] || '').toLowerCase().includes('poly') ? 'Yes' : 'No',
+          '44-Inch': String(r['Width'] || r['44-Inch'] || '').includes('44') ? 'Yes' : 'No',
+          '1 Vaar': r['1 Vaar'] ?? 0,
+          '2 Vaar': r['2 Vaar'] ?? 0,
+          '3 Vaar': r['3 Vaar'] ?? 0,
+          '4 Vaar Allover': r['4 Vaar Allover'] ?? 0,
+          '4 Vaar Border': r['4 Vaar Border'] ?? 0
+        }));
+
+        const packets = normalizeImportedSpreadsheetRows(mappedRows);
+        gsheetState.isSyncing = false;
+        gsheetState.lastSyncedAt = new Date().toTimeString().slice(0, 5);
+        saveGoogleSheetSettings();
+
+        if (packets.length === 0) {
+          showToast('Google Sheet Raw_Log is currently empty', 'info');
+          return;
+        }
+
+        if (state.logs.length === 0) {
+          commitImportedPackets(packets, 'Google Sheets', 'replace');
+          closeGoogleSheetModal();
+        } else {
+          pendingImportPayload = { packets, fileName: 'Google Sheets (Raw_Log)' };
+          const labelEl = document.getElementById('importChoiceLabel');
+          const banner = document.getElementById('importChoiceBanner');
+          if (labelEl) {
+            labelEl.textContent = `Load ${packets.length} packet(s) pulled from Google Sheets?`;
+          }
+          if (banner) banner.classList.remove('hidden');
+          closeGoogleSheetModal();
+        }
+      } catch (err) {
+        gsheetState.isSyncing = false;
+        gsheetState.lastError = err.message || 'Pull failed';
+        updateGoogleSheetStatusUI();
+        showToast(`Pull failed: ${gsheetState.lastError}`, 'error');
+      }
+    }
+
+    function copyAppsScriptCode() {
+      const ok = copyTextToClipboard(APPS_SCRIPT_TEMPLATE);
+      showToast(ok ? 'Copied Code.gs — paste into Extensions → Apps Script' : 'Select code preview to copy', ok ? 'success' : 'error');
+    }
+
+    // =========================================================================
+    // 8. CONTINUOUS SPEECH RECOGNITION ENGINE
     // =========================================================================
     const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition = null;
     let restartTimer = null;
 
     function updateMicUI(listening) {
-      state.isListening = listening;
       const btn = document.getElementById('micBtn');
       const icon = document.getElementById('micIcon');
       const title = document.getElementById('micBtnTitle');
@@ -3191,9 +3933,9 @@
       const dockLabel = document.getElementById('dockMicLabel');
 
       if (listening) {
-        if (btn) btn.className = 'w-full min-h-[44px] py-2 px-3 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-bold flex items-center justify-center gap-2.5 border border-rose-500 shadow-sm transition mic-active';
+        if (btn) btn.className = 'w-full min-h-[44px] py-2 px-3 rounded-xl bg-rose-950/80 hover:bg-rose-900/90 text-white font-bold flex items-center justify-center gap-2.5 border border-rose-500 shadow-sm transition mic-active';
         if (icon) {
-          icon.className = 'w-7 h-7 rounded-full bg-white text-rose-700 flex items-center justify-center text-sm font-extrabold shrink-0';
+          icon.className = 'w-7 h-7 rounded-full bg-rose-500 text-white flex items-center justify-center text-sm font-extrabold shrink-0';
           icon.textContent = '⏹';
         }
         if (title) title.textContent = 'Listening Continuously — Tap to Stop';
@@ -3798,6 +4540,7 @@
       document.getElementById('toastOkBtn')?.addEventListener('click', hideToast);
 
       document.getElementById('headerMainSetBtn')?.addEventListener('click', () => openPackageModal('main'));
+      document.getElementById('gsheetHeaderBtn')?.addEventListener('click', openGoogleSheetModal);
       document.getElementById('langSelect')?.addEventListener('change', handleLanguageChange);
       document.getElementById('audioToggleBtn')?.addEventListener('click', toggleAudioMode);
       document.getElementById('openTrainerBtn')?.addEventListener('click', openTrainerModal);
@@ -3845,9 +4588,43 @@
       document.getElementById('tabSummaryBtn')?.addEventListener('click', () => switchSheetTab('summary'));
       document.getElementById('tabPartyBillBtn')?.addEventListener('click', () => switchSheetTab('partyBill'));
       document.getElementById('tabRawBtn')?.addEventListener('click', () => switchSheetTab('raw'));
+      document.getElementById('gsheetQuickSyncBtn')?.addEventListener('click', () => {
+        if (!gsheetState.url) {
+          openGoogleSheetModal();
+        } else {
+          pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), false);
+        }
+      });
       document.getElementById('copySheetsBtn')?.addEventListener('click', copyForGoogleSheets);
       document.getElementById('downloadCsvBtn')?.addEventListener('click', downloadCSV);
       document.getElementById('clearLogsBtn')?.addEventListener('click', clearAllLogs);
+
+      // Persistent Google Sheets Modal Controls
+      document.getElementById('closeGsheetModalBtn')?.addEventListener('click', closeGoogleSheetModal);
+      document.getElementById('gsheetConnectForm')?.addEventListener('submit', handleConnectAndTestGoogleSheet);
+      document.getElementById('gsheetChangeLinkBtn')?.addEventListener('click', enableChangeGoogleSheetLink);
+      document.getElementById('gsheetDisconnectBtn')?.addEventListener('click', disconnectGoogleSheet);
+      document.getElementById('gsheetAutoSyncCheck')?.addEventListener('change', (e) => {
+        gsheetState.autoSync = Boolean(e.target.checked);
+        saveGoogleSheetSettings();
+        if (gsheetState.autoSync && gsheetState.url) {
+          scheduleGoogleSheetAutoSync();
+        }
+      });
+      document.getElementById('gsheetPushNowBtn')?.addEventListener('click', () => {
+        if (!gsheetState.url) {
+          showToast('Paste and connect your Google Sheet URL first', 'error');
+          return;
+        }
+        pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), false);
+      });
+      document.getElementById('gsheetPullNowBtn')?.addEventListener('click', pullFromGoogleSheet);
+      document.getElementById('copyAppsScriptCodeBtn')?.addEventListener('click', copyAppsScriptCode);
+      window.addEventListener('online', () => {
+        if (gsheetState.url && gsheetState.hasPending) {
+          flushPendingGoogleSheetSync(true);
+        }
+      });
 
       // Party Detail (Bill) tab controls
       document.getElementById('partyBillFileInput')?.addEventListener('change', handlePartyBillFileImport);
@@ -3868,6 +4645,7 @@
         partyBillState.lessBillAmt = parseSheetNum(e.target.value);
         savePartyBillPrefs();
         updatePartyBillCalculations(buildPartyDetailBlocks());
+        scheduleGoogleSheetAutoSync();
       });
 
       document.getElementById('rawTableBody')?.addEventListener('click', (e) => {
@@ -3955,6 +4733,7 @@
         wireAllEventListeners();
         loadStateFromStorage();
         loadPartyBillPrefs();
+        loadGoogleSheetSettings();
 
         const langSel = document.getElementById('langSelect');
         if (langSel) langSel.value = state.voiceLang;
@@ -3976,6 +4755,9 @@
         switchSheetTab(state.activeTab || 'summary');
         renderCalibrationPrompt();
         renderLearnedRulesDrawer();
+        if (gsheetState.url && gsheetState.hasPending) {
+          flushPendingGoogleSheetSync(true);
+        }
       } catch (err) {
         showToast('Initialization error — please reload', 'error');
       }
