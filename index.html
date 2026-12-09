@@ -836,7 +836,12 @@
             <label for="gsheetUrlInput" class="block text-[11px] font-extrabold uppercase tracking-wider text-slate-300">
               Apps Script Web App URL
             </label>
-            <span class="text-[10px] font-bold text-emerald-300">Saved in Browser Storage</span>
+            <div class="flex items-center gap-2">
+              <button type="button" id="copyPermanentSheetLinkBtn" disabled class="min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-800 text-slate-500 border border-slate-700 text-[10px] font-extrabold cursor-not-allowed opacity-60 transition active:scale-95" title="Link a Google Sheet first to copy direct app URL">
+                📋 Copy Permanent Link
+              </button>
+              <span class="text-[10px] font-bold text-emerald-300">Saved in Browser Storage</span>
+            </div>
           </div>
 
           <input
@@ -917,12 +922,81 @@
 
   <script>
     // =========================================================================
+    // 0. PERMANENT SHEET LINK & EFFECTIVE URL RESOLUTION
+    // =========================================================================
+    const PRIMARY_SHEET_STORAGE_KEY = 'vaarlog_gsheet_url_v1';
+    const PERMANENT_SHEET_LINK = '';
+
+    // Parse #sheet=<encodedUrl> from URL hash so opening a linked app URL auto-connects
+    function consumeSheetLinkFromHash() {
+      try {
+        const rawHash = String(window.location.hash || '').replace(/^#/, '');
+        if (!rawHash) return '';
+        const params = new URLSearchParams(rawHash);
+        const sharedUrl = String(params.get('sheet') || '').trim();
+        if (sharedUrl && /^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(sharedUrl)) {
+          localStorage.setItem(PRIMARY_SHEET_STORAGE_KEY, sharedUrl);
+          try {
+            history.replaceState(null, '', window.location.pathname + window.location.search);
+          } catch (e) {
+            // Ignore history replaceState restrictions
+          }
+          return sharedUrl;
+        }
+      } catch (e) {
+        // Ignore malformed hash
+      }
+      return '';
+    }
+
+    function getEffectiveSheetUrl() {
+      const savedUrl = String(gsheetState?.url || '').trim();
+      if (savedUrl) return savedUrl;
+      return String(PERMANENT_SHEET_LINK || '').trim();
+    }
+
+    // Build a direct app URL that auto-links to the connected Google Sheet on open
+    function buildLinkedAppUrl() {
+      const activeSheetUrl = getEffectiveSheetUrl();
+      if (!activeSheetUrl) return '';
+      const baseUrl = (window.location.href || '').split('#')[0];
+      return `${baseUrl}#sheet=${encodeURIComponent(activeSheetUrl)}`;
+    }
+
+    function syncCopyPermanentLinkButtonState() {
+      const btn = document.getElementById('copyPermanentSheetLinkBtn');
+      if (!btn) return;
+      const isLinked = Boolean(getEffectiveSheetUrl());
+      btn.disabled = !isLinked;
+      if (isLinked) {
+        btn.className = 'min-h-[30px] px-2.5 py-1 rounded-lg bg-sky-950/80 hover:bg-sky-900 text-sky-300 border border-sky-500/50 text-[10px] font-extrabold cursor-pointer transition active:scale-95';
+        btn.title = 'Copy direct website link pre-connected to this Google Sheet';
+      } else {
+        btn.className = 'min-h-[30px] px-2.5 py-1 rounded-lg bg-slate-800 text-slate-500 border border-slate-700 text-[10px] font-extrabold cursor-not-allowed opacity-60 transition active:scale-95';
+        btn.title = 'Link a Google Sheet first to copy direct app URL';
+      }
+    }
+
+    function copyPermanentSheetLink() {
+      const directAppLink = buildLinkedAppUrl();
+      if (!directAppLink) {
+        showToast('Link a Google Sheet first to generate the direct app link', 'error');
+        return;
+      }
+      const copied = copyTextToClipboard(directAppLink);
+      showToast(
+        copied ? 'Copied direct linked app URL — open it to start entering details' : 'Unable to copy link automatically',
+        copied ? 'success' : 'error'
+      );
+    }
+
+    // =========================================================================
     // 1. APPLICATION STATE & LOCALSTORAGE PERSISTENCE
     // =========================================================================
     const STORAGE_KEY = 'vaarlog_floor_state_v1';
     const LEARNED_ALIASES_KEY = 'vaarlog_learned_aliases_v1';
     const PARTY_BILL_PREFS_KEY = 'vaarlog_party_bill_prefs_v1';
-    const GSHEET_URL_KEY = 'vaarlog_gsheet_url_v1';
+    const GSHEET_URL_KEY = PRIMARY_SHEET_STORAGE_KEY;
     const GSHEET_META_KEY = 'vaarlog_gsheet_meta_v1';
     const GSHEET_PENDING_KEY = 'vaarlog_gsheet_pending_v1';
     const CATEGORY_SEQUENCE = ['1 Vaar', '2 Vaar', '3 Vaar', '4 Vaar Allover', '4 Vaar Border'];
@@ -2843,11 +2917,6 @@ function doPost(e) {
       return `${fabric} ${width}`;
     }
 
-    /**
-     * Builds grouped Party Detail blocks directly from state.logs (unified source across all 3 tabs).
-     * Groups by (B NO = Main #, ITEM), sums 1V, 2V, 3V, and (4V Allover + 4V Border) -> 4 YARD,
-     * and splits into separate ITEM blocks while preserving separate rows for same B NO if ITEM differs.
-     */
     function buildPartyDetailBlocks() {
       const pairMap = new Map();
 
@@ -3088,7 +3157,6 @@ function doPost(e) {
         const polyester = isTruthyFlag(cleanRow['Polyester']);
         const inch44 = isTruthyFlag(cleanRow['44-Inch']);
 
-        // Support pivot rows (1 Vaar..4 Vaar Border) or raw rows (Category + Pieces)
         const counts = {};
         let hasAnyQty = false;
 
@@ -3300,7 +3368,6 @@ function doPost(e) {
 
         const lastDataRow = aoa.length;
 
-        // QTY TOTAL Row with dynamic =SUM(...) formulas
         const sumRow = aoa.length + 1;
         aoa.push([
           null,
@@ -3312,7 +3379,6 @@ function doPost(e) {
           null
         ]);
 
-        // Variable RATE Row
         const rateRow = aoa.length + 1;
         aoa.push([
           null,
@@ -3324,7 +3390,6 @@ function doPost(e) {
           null
         ]);
 
-        // AMOUNT Row with =QTY*RATE formulas & block subtotal in Column G
         const amtRow = aoa.length + 1;
         aoa.push([
           null,
@@ -3340,7 +3405,6 @@ function doPost(e) {
         aoa.push([null, null, null, null, null, null, null]);
       });
 
-      // Bottom Billing Summary Block (TOTAL -> LESS BILL AMT -> SHORT GOODS)
       const totalRow = aoa.length + 1;
       const sumTerms = amountRowNumbers.map(r => `G${r}`).join('+') || '0';
       aoa.push([null, null, null, null, 'TOTAL', null, { f: sumTerms }]);
@@ -3467,8 +3531,8 @@ function doPost(e) {
     // =========================================================================
     function loadGoogleSheetSettings() {
       try {
-        const savedUrl = localStorage.getItem(GSHEET_URL_KEY) || '';
-        gsheetState.url = savedUrl.trim();
+        const savedUrl = (localStorage.getItem(GSHEET_URL_KEY) || '').trim();
+        gsheetState.url = savedUrl || String(PERMANENT_SHEET_LINK || '').trim();
         const metaRaw = localStorage.getItem(GSHEET_META_KEY);
         if (metaRaw) {
           const meta = JSON.parse(metaRaw);
@@ -3544,7 +3608,6 @@ function doPost(e) {
         return;
       }
 
-      // Linked state
       if (gsheetState.isSyncing) {
         if (headerBtn) {
           headerBtn.className = 'min-h-[32px] sm:min-h-[34px] px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-lg bg-sky-950/90 hover:bg-sky-900 text-sky-200 border border-sky-400/60 text-[10px] sm:text-xs font-extrabold flex items-center gap-1.5 shrink-0 transition active:scale-95';
@@ -3624,13 +3687,16 @@ function doPost(e) {
     function enableChangeGoogleSheetLink() {
       const urlInput = document.getElementById('gsheetUrlInput');
       const connectBtn = document.getElementById('gsheetConnectTestBtn');
+      const changeBtn = document.getElementById('gsheetChangeLinkBtn');
+      const disconnectBtn = document.getElementById('gsheetDisconnectBtn');
       if (urlInput) {
         urlInput.readOnly = false;
         urlInput.classList.remove('opacity-75');
-        urlInput.focus();
-        urlInput.select();
       }
       if (connectBtn) connectBtn.textContent = '🔗 Save & Test New Link';
+      if (changeBtn) changeBtn.classList.add('hidden');
+      if (disconnectBtn) disconnectBtn.classList.add('hidden');
+      syncCopyPermanentLinkButtonState();
       showToast('Paste your new Web App URL and click Save & Test', 'info');
     }
 
@@ -3643,17 +3709,13 @@ function doPost(e) {
       if (gsheetRetryTimer) clearTimeout(gsheetRetryTimer);
       try {
         localStorage.removeItem(GSHEET_URL_KEY);
+        localStorage.removeItem('vaarlog_gsheet_url_v1');
         localStorage.removeItem(GSHEET_META_KEY);
         localStorage.removeItem(GSHEET_PENDING_KEY);
       } catch (e) {
         // Ignore storage errors
       }
-      const urlInput = document.getElementById('gsheetUrlInput');
-      if (urlInput) {
-        urlInput.value = '';
-        urlInput.readOnly = false;
-        urlInput.classList.remove('opacity-75');
-      }
+      syncCopyPermanentLinkButtonState();
       updateGoogleSheetStatusUI();
       showToast('Google Sheet link disconnected', 'info');
     }
@@ -3717,7 +3779,6 @@ function doPost(e) {
       updateGoogleSheetStatusUI();
 
       try {
-        // text/plain avoids CORS preflight OPTIONS on Google Apps Script Web Apps
         const res = await fetch(gsheetState.url, {
           method: 'POST',
           redirect: 'follow',
@@ -3736,7 +3797,6 @@ function doPost(e) {
         try {
           data = JSON.parse(text);
         } catch (e) {
-          // If Apps Script returned HTML/opaque success, treat 200 OK as synced
           data = { ok: true };
         }
 
@@ -3834,14 +3894,12 @@ function doPost(e) {
         const sheetTitle = data.sheetName ? ` ("${data.sheetName}")` : '';
         showToast(`Connected permanently to Google Sheet${sheetTitle}!`, 'success');
 
-        // Push current local rows if any exist
         if (state.logs.length > 0) {
           await pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), true);
         }
       } catch (err) {
         gsheetState.isSyncing = false;
         gsheetState.lastError = err.message || 'Connection failed';
-        // Still keep URL saved so user doesn't have to re-paste if offline
         saveGoogleSheetSettings();
         showToast(`Link saved, test failed: ${gsheetState.lastError}`, 'error');
       }
@@ -4076,7 +4134,7 @@ function doPost(e) {
     // 9. VOICE & ACCENT TRAINER MODAL (CATEGORIES, 1-100 CARDS, CUSTOM FIX)
     // =========================================================================
     const CALIBRATION_PROMPTS = [
-      { prompt: '1 Vaar', norm: '1 vaar', tag: 'CATEGORY', hint: 'Say: "1 Vaar", "Ek vaar", or "૧ વાર"' },
+      { prompt: '1 Vaar', norm: '1 vaar', tag: 'CATEGORY', hint: 'Say: "1 Vaar", "One vaar", or "૧ વાર"' },
       { prompt: '2 Vaar', norm: '2 vaar', tag: 'CATEGORY', hint: 'Say: "2 Vaar", "Be vaar", "Do vaar", or "૨ વાર"' },
       { prompt: '3 Vaar', norm: '3 vaar', tag: 'CATEGORY', hint: 'Say: "3 Vaar", "Tran vaar", "Teen vaar", or "૩ વાર"' },
       { prompt: '4 Vaar Allover', norm: '4 vaar', tag: 'CATEGORY', hint: 'Say: "4 Vaar", "Char vaar", or "૪ વાર"' },
@@ -4597,10 +4655,9 @@ function doPost(e) {
       });
       document.getElementById('copySheetsBtn')?.addEventListener('click', copyForGoogleSheets);
       document.getElementById('downloadCsvBtn')?.addEventListener('click', downloadCSV);
-      document.getElementById('clearLogsBtn')?.addEventListener('click', clearAllLogs);
-
       // Persistent Google Sheets Modal Controls
       document.getElementById('closeGsheetModalBtn')?.addEventListener('click', closeGoogleSheetModal);
+      document.getElementById('copyPermanentSheetLinkBtn')?.addEventListener('click', copyPermanentSheetLink);
       document.getElementById('gsheetConnectForm')?.addEventListener('submit', handleConnectAndTestGoogleSheet);
       document.getElementById('gsheetChangeLinkBtn')?.addEventListener('click', enableChangeGoogleSheetLink);
       document.getElementById('gsheetDisconnectBtn')?.addEventListener('click', disconnectGoogleSheet);
@@ -4626,7 +4683,6 @@ function doPost(e) {
         }
       });
 
-      // Party Detail (Bill) tab controls
       document.getElementById('partyBillFileInput')?.addEventListener('change', handlePartyBillFileImport);
       document.getElementById('importReplaceBtn')?.addEventListener('click', () => {
         if (pendingImportPayload) {
@@ -4730,19 +4786,13 @@ function doPost(e) {
 
     document.addEventListener('DOMContentLoaded', () => {
       try {
+        const hashLinkedUrl = consumeSheetLinkFromHash();
         wireAllEventListeners();
         loadStateFromStorage();
         loadPartyBillPrefs();
         loadGoogleSheetSettings();
-
-        const langSel = document.getElementById('langSelect');
-        if (langSel) langSel.value = state.voiceLang;
-
-        const audioIcon = document.getElementById('audioModeIcon');
-        const audioLabel = document.getElementById('audioModeLabel');
-        if (state.audioMode === 'silent') {
-          if (audioIcon) audioIcon.textContent = '🔇';
-          if (audioLabel) audioLabel.textContent = 'Silent Flash';
+        if (hashLinkedUrl && gsheetState.url) {
+          showToast('Auto-connected to linked Google Sheet', 'success');
         }
 
         if ('speechSynthesis' in window) {
