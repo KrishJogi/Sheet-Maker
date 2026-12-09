@@ -3546,6 +3546,7 @@ function doPost(e) {
       } catch (e) {
         // Ignore storage errors
       }
+      syncCopyPermanentLinkButtonState();
       updateGoogleSheetStatusUI();
     }
 
@@ -3563,6 +3564,7 @@ function doPost(e) {
       } catch (e) {
         // Ignore storage errors
       }
+      syncCopyPermanentLinkButtonState();
       updateGoogleSheetStatusUI();
     }
 
@@ -3669,6 +3671,7 @@ function doPost(e) {
       if (preview && !preview.textContent) {
         preview.textContent = APPS_SCRIPT_TEMPLATE;
       }
+      syncCopyPermanentLinkButtonState();
       updateGoogleSheetStatusUI();
       if (modal) {
         modal.classList.remove('hidden');
@@ -4655,6 +4658,8 @@ function doPost(e) {
       });
       document.getElementById('copySheetsBtn')?.addEventListener('click', copyForGoogleSheets);
       document.getElementById('downloadCsvBtn')?.addEventListener('click', downloadCSV);
+      document.getElementById('clearLogsBtn')?.addEventListener('click', clearAllLogs);
+
       // Persistent Google Sheets Modal Controls
       document.getElementById('closeGsheetModalBtn')?.addEventListener('click', closeGoogleSheetModal);
       document.getElementById('copyPermanentSheetLinkBtn')?.addEventListener('click', copyPermanentSheetLink);
@@ -4791,6 +4796,12 @@ function doPost(e) {
         loadStateFromStorage();
         loadPartyBillPrefs();
         loadGoogleSheetSettings();
+
+        const langSel = document.getElementById('langSelect');
+        if (langSel && state.voiceLang) {
+          langSel.value = state.voiceLang;
+        }
+
         if (hashLinkedUrl && gsheetState.url) {
           showToast('Auto-connected to linked Google Sheet', 'success');
         }
