@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Party Detail Formatter</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --card: #ffffff;
+      --text: #111827;
+      --muted: #6b7280;
+      --primary: #1f3a52;
+      --primary-hover: #162a3c;
+      --border: #d1d5db;
+      --accent-bg: #fef9c3;
+      --sum-bg: #eef2f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+    }
+    .app {
+      max-width: 920px;
+      margin: 0 auto;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin-bottom: 14px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 1.25rem;
+    }
+    .sub {
+      margin: 0 0 14px;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    input[type="file"] {
+      flex: 1 1 220px;
+      padding: 8px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fafafa;
+      font-size: 0.9rem;
+    }
+    button {
+      background: var(--primary);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 11px 16px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 44px;
+    }
+    button:hover { background: var(--primary-hover); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary {
+      background: #0f766e;
+    }
+    button.secondary:hover { background: #115e59; }
+    .table-wrap {
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.9rem;
+      margin-bottom: 14px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 7px 8px;
+      white-space: nowrap;
+    }
+    th {
+      background: var(--primary);
+      color: #fff;
+      text-align: center;
+      font-weight: 600;
+    }
+    th:nth-child(2), td:nth-child(2) { text-align: left; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.center { text-align: center; }
+    tr.sum-row td {
+      background: var(--sum-bg);
+      font-weight: 700;
+    }
+    tr.rate-row td {
+      background: var(--accent-bg);
+    }
+    tr.amt-row td {
+      background: #e0f2fe;
+      font-weight: 700;
+    }
+    .rate-input {
+      width: 84px;
+      padding: 6px 6px;
+      border: 1px solid #9ca3af;
+      border-radius: 6px;
+      text-align: right;
+      font-size: 0.9rem;
+      background: #fff;
+    }
+    .summary-box {
+      max-width: 420px;
+      margin-left: auto;
+    }
+    .summary-box table { margin-bottom: 0; }
+    .summary-box td.label { font-weight: 600; }
+    .status {
+      margin-top: 10px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="card">
+      <h1>Party Detail Formatter</h1>
+      <p class="sub">Upload a packet log (.xlsx, .xls, or .csv), enter variable rates per block, and export formatted Excel.</p>
+      <div class="controls">
+        <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" />
+        <button id="downloadBtn" class="secondary" disabled>Download .XLSX</button>
+      </div>
+      <div id="status" class="status">Waiting for a file...</div>
+    </div>
+
+    <div id="outputCard" class="card" style="display:none;">
+      <div id="tablesContainer" class="table-wrap"></div>
+      <div class="summary-box">
+        <table>
+          <tbody>
+            <tr class="sum-row">
+              <td class="label">TOTAL</td>
+              <td id="grandTotalCell" class="num">0.00</td>
+            </tr>
+            <tr>
+              <td class="label">LESS BILL AMT (enter negative or positive)</td>
+              <td class="num">
+                <input id="lessBillInput" class="rate-input" type="number" step="any" value="0" />
+              </td>
+            </tr>
+            <tr class="amt-row">
+              <td class="label">SHORT GOODS</td>
+              <td id="shortGoodsCell" class="num">0.00</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const fileInput = document.getElementById("fileInput");
+    const downloadBtn = document.getElementById("downloadBtn");
+    const statusEl = document.getElementById("status");
+    const outputCard = document.getElementById("outputCard");
+    const tablesContainer = document.getElementById("tablesContainer");
+    const grandTotalCell = document.getElementById("grandTotalCell");
+    const lessBillInput = document.getElementById("lessBillInput");
+    const shortGoodsCell = document.getElementById("shortGoodsCell");
+
+    let blocksState = [];
+
+    function isTruthyFlag(val) {
+      if (val === true || val === 1) return true;
+      const s = String(val ?? "").trim().toLowerCase();
+      return ["yes", "y", "true", "1", "on"].includes(s);
+    }
+
+    function toNum(val) {
+      const n = parseFloat(String(val ?? "").replace(/,/g, "").trim());
+      return Number.isFinite(n) ? n : 0;
+    }
+
+    function classifyItem(row) {
+      const poly = isTruthyFlag(row["Polyester"]);
+      const is44 = isTruthyFlag(row["44-Inch"]);
+      const fabric = poly ? "POLY" : "DIGITAL";
+      const width = is44 ? '44"' : '58"';
+      return `${fabric} ${width}`;
+    }
+
+    function formatMoney(n) {
+      return Number(n || 0).toLocaleString("en-IN", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+
+    function groupRows(rawRows) {
+      const map = new Map();
+      for (const row of rawRows) {
+        const mainVal = row["Main #"];
+        if (mainVal === undefined || mainVal === null || String(mainVal).trim() === "") continue;
+        const bNo = String(mainVal).trim();
+        const item = classifyItem(row);
+        const y1 = toNum(row["1 Vaar"]);
+        const y2 = toNum(row["2 Vaar"]);
+        const y3 = toNum(row["3 Vaar"]);
+        const y4 = toNum(row["4 Vaar Allover"]) + toNum(row["4 Vaar Border"]);
+
+        const key = `${bNo}||${item}`;
+        if (!map.has(key)) {
+          map.set(key, { bNo, item, y1: 0, y2: 0, y3: 0, y4: 0 });
+        }
+        const entry = map.get(key);
+        entry.y1 += y1;
+        entry.y2 += y2;
+        entry.y3 += y3;
+        entry.y4 += y4;
+      }
+
+      const groupedAll = Array.from(map.values());
+      const byItem = new Map();
+      for (const g of groupedAll) {
+        if (!byItem.has(g.item)) byItem.set(g.item, []);
+        byItem.get(g.item).push(g);
+      }
+
+      return Array.from(byItem.entries()).map(([item, rows]) => ({
+        item,
+        rows,
+        rates: [null, null, null, null],
+      }));
+    }
+
+    function renderUI() {
+      tablesContainer.innerHTML = "";
+      let grandTotal = 0;
+
+      blocksState.forEach((block, bIdx) => {
+        const qtySum = [0, 0, 0, 0];
+        block.rows.forEach((r) => {
+          qtySum[0] += r.y1;
+          qtySum[1] += r.y2;
+          qtySum[2] += r.y3;
+          qtySum[3] += r.y4;
+        });
+
+        const colAmts = qtySum.map((q, i) => {
+          const rate = block.rates[i];
+          return rate === null || rate === "" || !Number.isFinite(rate) ? 0 : q * rate;
+        });
+        const blockAmtTotal = colAmts.reduce((a, b) => a + b, 0);
+        grandTotal += blockAmtTotal;
+
+        const tbl = document.createElement("table");
+        tbl.innerHTML = `
+          <thead>
+            <tr>
+              <th>B NO</th>
+              <th>ITEM</th>
+              <th>1 YARD</th>
+              <th>2 YARD</th>
+              <th>3 YARD</th>
+              <th>4 YARD</th>
+              <th>AMOUNT</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${block.rows.map((r) => `
+              <tr>
+                <td class="center">${r.bNo}</td>
+                <td>${r.item}</td>
+                <td class="num">${r.y1}</td>
+                <td class="num">${r.y2}</td>
+                <td class="num">${r.y3}</td>
+                <td class="num">${r.y4}</td>
+                <td class="num"></td>
+              </tr>
+            `).join("")}
+            <tr class="sum-row">
+              <td></td>
+              <td>QTY TOTAL</td>
+              <td class="num">${qtySum[0]}</td>
+              <td class="num">${qtySum[1]}</td>
+              <td class="num">${qtySum[2]}</td>
+              <td class="num">${qtySum[3]}</td>
+              <td class="num"></td>
+            </tr>
+            <tr class="rate-row">
+              <td></td>
+              <td>RATE</td>
+              ${[0, 1, 2, 3].map((i) => `
+                <td class="num">
+                  <input class="rate-input" type="number" step="any" placeholder="Rate"
+                    data-bidx="${bIdx}" data-ridx="${i}"
+                    value="${block.rates[i] ?? ""}" />
+                </td>
+              `).join("")}
+              <td class="num"></td>
+            </tr>
+            <tr class="amt-row">
+              <td></td>
+              <td>AMOUNT</td>
+              <td class="num">${formatMoney(colAmts[0])}</td>
+              <td class="num">${formatMoney(colAmts[1])}</td>
+              <td class="num">${formatMoney(colAmts[2])}</td>
+              <td class="num">${formatMoney(colAmts[3])}</td>
+              <td class="num">${formatMoney(blockAmtTotal)}</td>
+            </tr>
+          </tbody>
+        `;
+        tablesContainer.appendChild(tbl);
+      });
+
+      tablesContainer.querySelectorAll("input.rate-input").forEach((inp) => {
+        inp.addEventListener("input", (e) => {
+          const bIdx = Number(e.target.dataset.bidx);
+          const rIdx = Number(e.target.dataset.ridx);
+          const raw = e.target.value.trim();
+          blocksState[bIdx].rates[rIdx] = raw === "" ? null : parseFloat(raw);
+          renderUI();
+        });
+      });
+
+      const lessBill = toNum(lessBillInput.value);
+      const shortGoods = grandTotal + lessBill;
+      grandTotalCell.textContent = formatMoney(grandTotal);
+      shortGoodsCell.textContent = formatMoney(shortGoods);
+      outputCard.style.display = blocksState.length ? "block" : "none";
+      downloadBtn.disabled = blocksState.length === 0;
+    }
+
+    lessBillInput.addEventListener("input", () => {
+      if (blocksState.length) renderUI();
+    });
+
+    fileInput.addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: "array" });
+        const sheetName = wb.SheetNames.includes("in") ? "in" : wb.SheetNames[0];
+        const ws = wb.Sheets[sheetName];
+        const rows = XLSX.utils.sheet_to_json(ws, { defval: "" });
+        blocksState = groupRows(rows);
+        statusEl.textContent = `Loaded "${file.name}" (sheet: "${sheetName}", ${rows.length} source rows → ${blocksState.reduce((acc, b) => acc + b.rows.length, 0)} grouped rows).`;
+        renderUI();
+      } catch (err) {
+        statusEl.textContent = `Error reading file: ${err.message}`;
+      }
+    });
+
+    downloadBtn.addEventListener("click", () => {
+      if (!blocksState.length) return;
+      const wb = XLSX.utils.book_new();
+      const aoa = [];
+      const amountRowIndices = [];
+
+      blocksState.forEach((block) => {
+        aoa.push(["B NO", "ITEM", "1 YARD", "2 YARD", "3 YARD", "4 YARD", "AMOUNT"]);
+        const startDataRow = aoa.length + 1; // 1-indexed for Excel formulas
+
+        block.rows.forEach((r) => {
+          const parsedBNo = /^\d+$/.test(r.bNo) ? Number(r.bNo) : r.bNo;
+          aoa.push([parsedBNo, r.item, r.y1, r.y2, r.y3, r.y4, null]);
+        });
+
+        const endDataRow = aoa.length;
+        const sumRow = aoa.length + 1;
+        aoa.push([
+          null,
+          "QTY TOTAL",
+          { f: `SUM(C${startDataRow}:C${endDataRow})` },
+          { f: `SUM(D${startDataRow}:D${endDataRow})` },
+          { f: `SUM(E${startDataRow}:E${endDataRow})` },
+          { f: `SUM(F${startDataRow}:F${endDataRow})` },
+          null,
+        ]);
+
+        const rateRow = aoa.length + 1;
+        aoa.push([
+          null,
+          "RATE",
+          block.rates[0] ?? null,
+          block.rates[1] ?? null,
+          block.rates[2] ?? null,
+          block.rates[3] ?? null,
+          null,
+        ]);
+
+        const amtRow = aoa.length + 1;
+        aoa.push([
+          null,
+          "AMOUNT",
+          { f: `C${sumRow}*C${rateRow}` },
+          { f: `D${sumRow}*D${rateRow}` },
+          { f: `E${sumRow}*E${rateRow}` },
+          { f: `F${sumRow}*F${rateRow}` },
+          { f: `SUM(C${amtRow}:F${amtRow})` },
+        ]);
+        amountRowIndices.push(amtRow);
+
+        aoa.push([null, null, null, null, null, null, null]);
+      });
+
+      const totalRow = aoa.length + 1;
+      const sumTerms = amountRowIndices.map((r) => `G${r}`).join("+") || "0";
+      aoa.push([null, null, null, null, "TOTAL", null, { f: sumTerms }]);
+
+      const lessRow = aoa.length + 1;
+      const lessVal = toNum(lessBillInput.value);
+      aoa.push([null, null, null, null, "LESS BILL AMT", null, lessVal]);
+
+      const shortRow = aoa.length + 1;
+      aoa.push([null, null, null, null, "SHORT GOODS", null, { f: `G${totalRow}+G${lessRow}` }]);
+
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws["!cols"] = [
+        { wch: 14 },
+        { wch: 16 },
+        { wch: 13 },
+        { wch: 13 },
+        { wch: 13 },
+        { wch: 13 },
+        { wch: 16 },
+      ];
+      XLSX.utils.book_append_sheet(wb, ws, "Party Detail");
+      XLSX.writeFile(wb, "party-detail-formatted.xlsx");
+    });
+  </script>
+</body>
+</html>
