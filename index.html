@@ -805,7 +805,7 @@
           <div class="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-base shrink-0">📊</div>
           <div class="min-w-0">
             <h2 class="text-sm sm:text-base font-extrabold leading-tight truncate">Google Sheets Live Link</h2>
-            <p class="text-[11px] text-slate-400 truncate">Stays permanently linked on this device until you change or disconnect</p>
+            <p class="text-[11px] text-slate-400 truncate">Pulls on first link &amp; merges by ID + timestamp safely</p>
           </div>
         </div>
         <button type="button" id="closeGsheetModalBtn" class="min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-extrabold border border-slate-600 shrink-0 transition">
@@ -870,7 +870,7 @@
           <div class="flex items-center justify-between gap-3">
             <div>
               <div class="text-xs sm:text-sm font-extrabold text-white">Auto-Sync on Every Entry</div>
-              <div class="text-[11px] text-slate-400">Syncs Raw_Log &amp; Party_Bill ~1.2s after taps, voice, edits, or imports (with offline retry)</div>
+              <div class="text-[11px] text-slate-400">Pulls first on new devices, merges by ID + timestamp, &amp; retries offline</div>
             </div>
             <label class="inline-flex items-center cursor-pointer shrink-0">
               <input id="gsheetAutoSyncCheck" type="checkbox" checked class="w-5 h-5 accent-emerald-500 cursor-pointer" />
@@ -880,7 +880,7 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 border-t border-slate-800">
             <button type="button" id="gsheetPushNowBtn" class="min-h-[44px] px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm transition active:scale-95">
               <span>⬆️</span>
-              <span>Push All to Sheet Now</span>
+              <span>Safe Merge &amp; Sync Now</span>
             </button>
             <button type="button" id="gsheetPullNowBtn" class="min-h-[44px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-200 border border-sky-500/40 text-xs font-extrabold flex items-center justify-center gap-1.5 transition active:scale-95">
               <span>⬇️</span>
@@ -907,7 +907,7 @@
 
           <details class="pt-1">
             <summary class="text-[11px] font-bold text-slate-400 hover:text-slate-200 cursor-pointer select-none">
-              Preview Code.gs script (creates Raw_Log &amp; Party_Bill tabs)
+              Preview Code.gs script (LockService + empty-wipe guard + Raw_Log &amp; Party_Bill)
             </summary>
             <pre id="appsScriptPreviewBox" class="mono mt-2 p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-[10px] text-slate-300 overflow-x-auto max-h-40 select-all"></pre>
           </details>
@@ -1014,44 +1014,50 @@
     let gsheetDebounceTimer = null;
     let gsheetRetryTimer = null;
 
-    // Ready-to-Use Google Apps Script (Code.gs) for Raw_Log & Party_Bill tabs
+    // Ready-to-Use Google Apps Script (Code.gs) with LockService & Empty-Wipe Guard
     const APPS_SCRIPT_TEMPLATE = `/**
  * VaarLog — Google Apps Script Web App Connector
- * Automatically creates & updates 'Raw_Log' and 'Party_Bill' tabs.
+ * Uses LockService, empty-overwrite protection, and updates Raw_Log & Party_Bill.
  * Deploy as Web App: Execute as = Me | Who has access = Anyone
  */
 
 function doGet(e) {
-  var ss = SpreadsheetApp.getActiveSpreadsheet();
-  var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : 'ping';
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var action = (e && e.parameter && e.parameter.action) ? String(e.parameter.action) : 'ping';
 
-  if (action === 'pull') {
-    var rawSheet = ss.getSheetByName('Raw_Log');
-    var rows = [];
-    if (rawSheet && rawSheet.getLastRow() > 1) {
-      var values = rawSheet.getDataRange().getValues();
-      var headers = values[0];
-      for (var i = 1; i < values.length; i++) {
-        var obj = {};
-        for (var c = 0; c < headers.length; c++) {
-          obj[String(headers[c]).trim()] = values[i][c];
+    if (action === 'pull') {
+      var rawSheet = ss.getSheetByName('Raw_Log');
+      var rows = [];
+      if (rawSheet && rawSheet.getLastRow() > 1) {
+        var values = rawSheet.getDataRange().getValues();
+        var headers = values[0];
+        for (var i = 1; i < values.length; i++) {
+          var obj = {};
+          for (var c = 0; c < headers.length; c++) {
+            obj[String(headers[c]).trim()] = values[i][c];
+          }
+          rows.push(obj);
         }
-        rows.push(obj);
       }
+      return ContentService
+        .createTextOutput(JSON.stringify({ ok: true, sheetName: ss.getName(), rows: rows }))
+        .setMimeType(ContentService.MimeType.JSON);
     }
-    return ContentService
-      .createTextOutput(JSON.stringify({ ok: true, sheetName: ss.getName(), rows: rows }))
-      .setMimeType(ContentService.MimeType.JSON);
-  }
 
-  return ContentService
-    .createTextOutput(JSON.stringify({
-      ok: true,
-      app: 'VaarLog',
-      sheetName: ss.getName(),
-      timestamp: new Date().toISOString()
-    }))
-    .setMimeType(ContentService.MimeType.JSON);
+    return ContentService
+      .createTextOutput(JSON.stringify({
+        ok: true,
+        app: 'VaarLog',
+        sheetName: ss.getName(),
+        timestamp: new Date().toISOString()
+      }))
+      .setMimeType(ContentService.MimeType.JSON);
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function doPost(e) {
@@ -1061,19 +1067,33 @@ function doPost(e) {
     var payload = JSON.parse(e.postData.contents || '{}');
     var ss = SpreadsheetApp.getActiveSpreadsheet();
 
-    // 1. Update Raw_Log tab (1 row per packet summary)
+    // 1. Update Raw_Log tab with empty-overwrite guard
     var rawSheet = ss.getSheetByName('Raw_Log') || ss.insertSheet('Raw_Log');
-    rawSheet.clearContents();
-    var rawHeaders = [
-      'ID', 'Timestamp', 'Main #', 'Packet #', 'Category/Material', 'Width',
-      '1 Vaar', '2 Vaar', '3 Vaar', '4 Vaar Allover', '4 Vaar Border', 'Total Pieces'
-    ];
+    var existingLastRow = rawSheet.getLastRow();
     var rawRows = Array.isArray(payload.rawRows) ? payload.rawRows : [];
+
+    if (rawRows.length === 0 && existingLastRow > 1 && !payload.allowEmptyWipe) {
+      return ContentService
+        .createTextOutput(JSON.stringify({
+          ok: false,
+          blocked: 'empty_payload_guard',
+          error: 'Blocked empty overwrite of existing Raw_Log rows'
+        }))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    var rawHeaders = [
+      'Entry ID', 'Updated At', 'Timestamp', 'Main #', 'Packet #',
+      'Category/Material', 'Width', '1 Vaar', '2 Vaar', '3 Vaar',
+      '4 Vaar Allover', '4 Vaar Border', 'Total Pieces'
+    ];
+    rawSheet.clearContents();
     var rawMatrix = [rawHeaders];
     for (var i = 0; i < rawRows.length; i++) {
       var r = rawRows[i];
       rawMatrix.push([
         r.id || (i + 1),
+        Number(r.updatedAt) || Date.now(),
         r.timestamp || '',
         r.mainPkg || '',
         r.subPkg || '',
@@ -1086,11 +1106,7 @@ function doPost(e) {
         Number(r.v4Brd) || 0,
         Number(r.total) || 0
       ]);
-    }
-    rawSheet.getRange(1, 1, rawMatrix.length, rawHeaders.length).setValues(rawMatrix);
-    rawSheet.getRange(1, 1, 1, rawHeaders.length).setFontWeight('bold');
-
-    // 2. Update Party_Bill tab (Grouped by B NO & ITEM with live Excel/Sheet formulas)
+    // 2. Update Party_Bill tab (Grouped by B NO & ITEM with row-wise & section formulas)
     var billSheet = ss.getSheetByName('Party_Bill') || ss.insertSheet('Party_Bill');
     billSheet.clearContents();
     var billBlocks = Array.isArray(payload.partyBillBlocks) ? payload.partyBillBlocks : [];
@@ -1100,14 +1116,20 @@ function doPost(e) {
     for (var b = 0; b < billBlocks.length; b++) {
       var blk = billBlocks[b];
       aoa.push(['B NO', 'ITEM', '1 YARD', '2 YARD', '3 YARD', '4 YARD', 'AMOUNT']);
-      var firstRow = aoa.length + 1;
       var items = Array.isArray(blk.rows) ? blk.rows : [];
+      var firstRow = aoa.length + 1;
+      var lastRow = Math.max(firstRow, firstRow + items.length - 1);
+      var sumRow = lastRow + 1;
+      var rateRow = lastRow + 2;
+      var amtRow = lastRow + 3;
+
       for (var k = 0; k < items.length; k++) {
         var it = items[k];
-        aoa.push([it.bNo || '', blk.item || '', Number(it.y1) || 0, Number(it.y2) || 0, Number(it.y3) || 0, Number(it.y4) || 0, '']);
+        var currRow = firstRow + k;
+        var rowAmtFormula = '=C' + currRow + '*$C$' + rateRow + '+D' + currRow + '*$D$' + rateRow + '+E' + currRow + '*$E$' + rateRow + '+F' + currRow + '*$F$' + rateRow;
+        aoa.push([it.bNo || '', blk.item || '', Number(it.y1) || 0, Number(it.y2) || 0, Number(it.y3) || 0, Number(it.y4) || 0, rowAmtFormula]);
       }
-      var lastRow = Math.max(firstRow, aoa.length);
-      var sumRow = aoa.length + 1;
+
       aoa.push([
         '', 'QTY TOTAL',
         '=SUM(C' + firstRow + ':C' + lastRow + ')',
@@ -1117,7 +1139,6 @@ function doPost(e) {
         ''
       ]);
       var rates = Array.isArray(blk.rates) ? blk.rates : ['', '', '', ''];
-      var rateRow = aoa.length + 1;
       aoa.push([
         '', 'RATE',
         rates[0] !== null && rates[0] !== '' ? Number(rates[0]) : '',
@@ -1126,14 +1147,13 @@ function doPost(e) {
         rates[3] !== null && rates[3] !== '' ? Number(rates[3]) : '',
         ''
       ]);
-      var amtRow = aoa.length + 1;
       aoa.push([
         '', 'AMOUNT',
         '=C' + sumRow + '*C' + rateRow,
         '=D' + sumRow + '*D' + rateRow,
         '=E' + sumRow + '*E' + rateRow,
         '=F' + sumRow + '*F' + rateRow,
-        '=SUM(C' + amtRow + ':F' + amtRow + ')'
+        '=SUM(G' + firstRow + ':G' + lastRow + ')'
       ]);
       amountRows.push('G' + amtRow);
       aoa.push(['', '', '', '', '', '', '']);
@@ -1148,6 +1168,7 @@ function doPost(e) {
       billSheet.getRange(1, 1, aoa.length, 7).setValues(aoa);
     }
 
+    SpreadsheetApp.flush();
     return ContentService
       .createTextOutput(JSON.stringify({
         ok: true,
@@ -1191,6 +1212,27 @@ function doPost(e) {
     let pendingImportPayload = null;
     let learnedAliases = {};
     let toastTimer = null;
+
+    function createEntryId() {
+      return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+    }
+
+    function normalizeLogEntry(r, fallbackBatch = 0) {
+      if (!r || typeof r !== 'object') return null;
+      const nowMs = Date.now();
+      return {
+        id: r.id !== undefined && r.id !== null && String(r.id).trim() !== '' ? String(r.id) : createEntryId(),
+        updatedAt: Number(r.updatedAt) || nowMs,
+        batchId: Number(r.batchId) || fallbackBatch || 0,
+        time: r.time ? String(r.time) : new Date(Number(r.updatedAt) || nowMs).toTimeString().slice(0, 8),
+        mainPkg: r.mainPkg !== undefined && r.mainPkg !== null ? String(r.mainPkg) : '',
+        subPkg: r.subPkg ? String(r.subPkg) : 'Direct 1',
+        polyester: Boolean(r.polyester),
+        inch44: Boolean(r.inch44),
+        category: r.category ? String(r.category) : '1 Vaar',
+        pieces: Number(r.pieces) || 0
+      };
+    }
 
     function savePartyBillPrefs() {
       try {
@@ -1316,7 +1358,7 @@ function doPost(e) {
           state.voiceLang = ['gu-IN', 'hi-IN', 'en-IN'].includes(parsed.voiceLang) ? parsed.voiceLang : 'en-IN';
           state.activeTab = ['summary', 'partyBill', 'raw'].includes(parsed.activeTab) ? parsed.activeTab : 'summary';
           state.batchCounter = Number(parsed.batchCounter) || 0;
-          state.logs = parsed.logs;
+          state.logs = parsed.logs.map((item, idx) => normalizeLogEntry(item, idx + 1)).filter(Boolean);
           return true;
         }
       } catch (e) {
@@ -1981,7 +2023,8 @@ function doPost(e) {
 
       if (parsedEntries.length > 0) {
         const batchId = ++state.batchCounter;
-        const timeStr = new Date().toTimeString().slice(0, 8);
+        const nowMs = Date.now();
+        const timeStr = new Date(nowMs).toTimeString().slice(0, 8);
 
         parsedEntries.forEach(item => {
           state.logs = state.logs.filter(r => !(
@@ -1993,7 +2036,8 @@ function doPost(e) {
           ));
 
           state.logs.push({
-            id: Date.now() + Math.random(),
+            id: createEntryId(),
+            updatedAt: nowMs,
             batchId,
             time: timeStr,
             mainPkg: state.mainPkg,
@@ -2235,7 +2279,8 @@ function doPost(e) {
     function commitTapCategoryAndQty(categoryName, qty) {
       const activeCat = CATEGORY_SEQUENCE.includes(categoryName) ? categoryName : '1 Vaar';
       const batchId = ++state.batchCounter;
-      const timeStr = new Date().toTimeString().slice(0, 8);
+      const nowMs = Date.now();
+      const timeStr = new Date(nowMs).toTimeString().slice(0, 8);
 
       state.logs = state.logs.filter(r => !(
         r.mainPkg === state.mainPkg &&
@@ -2246,7 +2291,8 @@ function doPost(e) {
       ));
 
       state.logs.push({
-        id: Date.now() + Math.random(),
+        id: createEntryId(),
+        updatedAt: nowMs,
         batchId,
         time: timeStr,
         mainPkg: state.mainPkg,
@@ -2338,7 +2384,7 @@ function doPost(e) {
     }
 
     function deleteSingleRow(rowId) {
-      state.logs = state.logs.filter(r => r.id !== rowId);
+      state.logs = state.logs.filter(r => String(r.id) !== String(rowId));
       renderTables();
       showToast('Row deleted', 'info');
     }
@@ -2568,11 +2614,22 @@ function doPost(e) {
       event.preventDefault();
       if (!pivotEditContext) return;
       const g = pivotEditContext.group;
+      const nowMs = Date.now();
+      const timeStr = new Date(nowMs).toTimeString().slice(0, 8);
 
       if (pivotEditContext.mode === 'qty') {
         const rawVal = document.getElementById('pivotQtyInput').value.trim();
         const newQty = rawVal === '' ? 0 : Math.max(0, parseInt(rawVal, 10) || 0);
         const cat = pivotEditContext.category;
+
+        const existing = state.logs.find(r =>
+          r.mainPkg === g.mainPkg &&
+          r.subPkg === g.subPkg &&
+          r.polyester === g.polyester &&
+          r.inch44 === g.inch44 &&
+          r.category === cat
+        );
+        const preservedId = existing?.id || createEntryId();
 
         state.logs = state.logs.filter(r => !(
           r.mainPkg === g.mainPkg &&
@@ -2584,9 +2641,10 @@ function doPost(e) {
 
         if (newQty > 0) {
           state.logs.push({
-            id: Date.now() + Math.random(),
+            id: preservedId,
+            updatedAt: nowMs,
             batchId: ++state.batchCounter,
-            time: new Date().toTimeString().slice(0, 8),
+            time: timeStr,
             mainPkg: g.mainPkg,
             subPkg: g.subPkg,
             polyester: g.polyester,
@@ -2616,6 +2674,7 @@ function doPost(e) {
             r.subPkg = newSub;
             r.polyester = newPoly;
             r.inch44 = newInch;
+            r.updatedAt = nowMs;
           }
         });
 
@@ -2715,6 +2774,7 @@ function doPost(e) {
             subPkg: r.subPkg || '',
             polyester: Boolean(r.polyester),
             inch44: Boolean(r.inch44),
+            updatedAt: Number(r.updatedAt) || Date.now(),
             counts: {
               '1 Vaar': 0,
               '2 Vaar': 0,
@@ -2731,6 +2791,9 @@ function doPost(e) {
           entry.counts[r.category] += pcs;
         }
         entry.total += pcs;
+        if ((Number(r.updatedAt) || 0) > entry.updatedAt) {
+          entry.updatedAt = Number(r.updatedAt) || 0;
+        }
       });
       return Array.from(map.values());
     }
@@ -2795,7 +2858,7 @@ function doPost(e) {
               <td class="py-2.5 px-3 mono font-extrabold text-right text-white whitespace-nowrap">${Number(r.pieces) || 0}</td>
               <td class="py-2.5 px-2 mono text-center text-xs text-slate-500">#${Number(r.batchId) || 0}</td>
               <td class="py-2.5 px-2 text-center">
-                <button type="button" data-del-id="${r.id}" class="raw-del-btn min-h-[34px] min-w-[34px] rounded-lg text-rose-300 hover:bg-rose-950 font-extrabold text-xs">✕</button>
+                <button type="button" data-del-id="${escapeHtml(r.id)}" class="raw-del-btn min-h-[34px] min-w-[34px] rounded-lg text-rose-300 hover:bg-rose-950 font-extrabold text-xs">✕</button>
               </td>
             </tr>
           `).join('');
@@ -2961,11 +3024,19 @@ function doPost(e) {
 
       blocks.forEach((block, bIdx) => {
         const qtySum = [0, 0, 0, 0];
-        block.rows.forEach(r => {
+        block.rows.forEach((r, rIdx) => {
           qtySum[0] += r.y1;
           qtySum[1] += r.y2;
           qtySum[2] += r.y3;
           qtySum[3] += r.y4;
+
+          const rowQty = [r.y1, r.y2, r.y3, r.y4];
+          const rowAmt = rowQty.reduce((sum, q, cIdx) => {
+            const rate = block.rates[cIdx];
+            return sum + (rate !== null && rate !== '' && Number.isFinite(Number(rate)) ? q * Number(rate) : 0);
+          }, 0);
+          const rowAmtCell = document.getElementById(`pb-row-amt-${bIdx}-${rIdx}`);
+          if (rowAmtCell) rowAmtCell.textContent = formatBillMoney(rowAmt);
         });
 
         const colAmts = qtySum.map((qty, cIdx) => {
@@ -3059,7 +3130,7 @@ function doPost(e) {
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-800">
-                  ${block.rows.map(r => `
+                  ${block.rows.map((r, rIdx) => `
                     <tr class="hover:bg-slate-800/40">
                       <td class="py-2 px-2.5 mono text-center font-extrabold text-amber-300 border-r border-slate-800 whitespace-nowrap">${escapeHtml(r.bNo)}</td>
                       <td class="py-2 px-2.5 font-bold text-slate-200 border-r border-slate-800 whitespace-nowrap">${escapeHtml(r.item)}</td>
@@ -3067,7 +3138,7 @@ function doPost(e) {
                       <td class="py-2 px-2.5 mono text-right text-slate-100 border-r border-slate-800 whitespace-nowrap">${r.y2}</td>
                       <td class="py-2 px-2.5 mono text-right text-slate-100 border-r border-slate-800 whitespace-nowrap">${r.y3}</td>
                       <td class="py-2 px-2.5 mono text-right text-slate-100 border-r border-slate-800 whitespace-nowrap">${r.y4}</td>
-                      <td class="py-2 px-2.5 mono text-right text-slate-500 whitespace-nowrap">—</td>
+                      <td id="pb-row-amt-${bIdx}-${rIdx}" class="py-2 px-2.5 mono text-right font-bold text-emerald-300 whitespace-nowrap">0.00</td>
                     </tr>
                   `).join('')}
 
@@ -3202,7 +3273,8 @@ function doPost(e) {
         state.batchCounter = 0;
       }
 
-      const timeStr = new Date().toTimeString().slice(0, 8);
+      const nowMs = Date.now();
+      const timeStr = new Date(nowMs).toTimeString().slice(0, 8);
       let lastImportedPacket = null;
 
       packets.forEach(pkt => {
@@ -3219,7 +3291,8 @@ function doPost(e) {
               ));
             }
             state.logs.push({
-              id: Date.now() + Math.random(),
+              id: createEntryId(),
+              updatedAt: nowMs,
               batchId,
               time: timeStr,
               mainPkg: pkt.mainPkg,
@@ -3360,15 +3433,25 @@ function doPost(e) {
       blocks.forEach(block => {
         aoa.push(['B NO', 'ITEM', '1 YARD', '2 YARD', '3 YARD', '4 YARD', 'AMOUNT']);
         const firstDataRow = aoa.length + 1;
+        const lastDataRow = Math.max(firstDataRow, firstDataRow + block.rows.length - 1);
+        const sumRow = lastDataRow + 1;
+        const rateRow = lastDataRow + 2;
+        const amtRow = lastDataRow + 3;
 
-        block.rows.forEach(r => {
+        block.rows.forEach((r, idx) => {
+          const currRow = firstDataRow + idx;
           const bNoVal = /^\d+$/.test(r.bNo) ? Number(r.bNo) : r.bNo;
-          aoa.push([bNoVal, r.item, r.y1, r.y2, r.y3, r.y4, null]);
+          aoa.push([
+            bNoVal,
+            r.item,
+            r.y1,
+            r.y2,
+            r.y3,
+            r.y4,
+            { f: `C${currRow}*$C$${rateRow}+D${currRow}*$D$${rateRow}+E${currRow}*$E$${rateRow}+F${currRow}*$F$${rateRow}` }
+          ]);
         });
 
-        const lastDataRow = aoa.length;
-
-        const sumRow = aoa.length + 1;
         aoa.push([
           null,
           'QTY TOTAL',
@@ -3379,7 +3462,6 @@ function doPost(e) {
           null
         ]);
 
-        const rateRow = aoa.length + 1;
         aoa.push([
           null,
           'RATE',
@@ -3390,7 +3472,6 @@ function doPost(e) {
           null
         ]);
 
-        const amtRow = aoa.length + 1;
         aoa.push([
           null,
           'AMOUNT',
@@ -3398,7 +3479,7 @@ function doPost(e) {
           { f: `D${sumRow}*D${rateRow}` },
           { f: `E${sumRow}*E${rateRow}` },
           { f: `F${sumRow}*F${rateRow}` },
-          { f: `SUM(C${amtRow}:F${amtRow})` }
+          { f: `SUM(G${firstDataRow}:G${lastDataRow})` }
         ]);
 
         amountRowNumbers.push(amtRow);
@@ -3527,8 +3608,130 @@ function doPost(e) {
     }
 
     // =========================================================================
-    // 7B. PERSISTENT GOOGLE SHEETS LINKING, AUTO-SYNC & OFFLINE RETRY QUEUE
+    // 7B. PERSISTENT GOOGLE SHEETS LINKING, FIRST-PULL GUARD & ID/TIMESTAMP MERGE
     // =========================================================================
+    function getFirstSyncFlagKey(sheetUrl) {
+      const cleanUrl = String(sheetUrl || '').trim();
+      let hash = 2166136261;
+      for (let i = 0; i < cleanUrl.length; i++) {
+        hash ^= cleanUrl.charCodeAt(i);
+        hash = Math.imul(hash, 16777619);
+      }
+      return `vaarlog_has_synced_${(hash >>> 0).toString(16)}`;
+    }
+
+    function hasSyncedSheetBefore(sheetUrl) {
+      if (!sheetUrl) return false;
+      try {
+        return localStorage.getItem(getFirstSyncFlagKey(sheetUrl)) === '1';
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function markSheetSyncedBefore(sheetUrl) {
+      if (!sheetUrl) return;
+      try {
+        localStorage.setItem(getFirstSyncFlagKey(sheetUrl), '1');
+      } catch (e) {
+        // Ignore storage errors
+      }
+    }
+
+    // Convert pulled Raw_Log sheet rows into fine-grained log entries with id & updatedAt
+    function parseRemoteSheetRowsToLogs(remoteRows) {
+      const catCols = ['1 Vaar', '2 Vaar', '3 Vaar', '4 Vaar Allover', '4 Vaar Border'];
+      const parsedLogs = [];
+
+      (Array.isArray(remoteRows) ? remoteRows : []).forEach((rawRow, idx) => {
+        const clean = {};
+        Object.keys(rawRow || {}).forEach(k => {
+          clean[String(k).trim()] = rawRow[k];
+        });
+
+        const mainPkg = clean['Main #'] !== undefined && clean['Main #'] !== null
+          ? String(clean['Main #']).trim()
+          : '';
+        const subPkg = clean['Packet #'] !== undefined && clean['Packet #'] !== null && String(clean['Packet #']).trim() !== ''
+          ? String(clean['Packet #']).trim()
+          : `Direct ${idx + 1}`;
+        const matStr = String(clean['Category/Material'] || clean['Polyester'] || '').toLowerCase();
+        const widStr = String(clean['Width'] || clean['44-Inch'] || '');
+        const polyester = matStr.includes('poly') || isTruthyFlag(clean['Polyester']);
+        const inch44 = widStr.includes('44') || isTruthyFlag(clean['44-Inch']);
+
+        const updatedAtRaw = Number(clean['Updated At']);
+        const updatedAt = Number.isFinite(updatedAtRaw) && updatedAtRaw > 0
+          ? updatedAtRaw
+          : (Date.parse(String(clean['Timestamp'] || '')) || Date.now());
+        const timeStr = clean['Timestamp']
+          ? String(clean['Timestamp']).slice(-8)
+          : new Date(updatedAt).toTimeString().slice(0, 8);
+        const baseId = clean['Entry ID'] !== undefined && String(clean['Entry ID']).trim() !== ''
+          ? String(clean['Entry ID']).trim()
+          : `sheet-${mainPkg || 'none'}-${subPkg}-${polyester ? 'p' : 'r'}-${inch44 ? '44' : '58'}`;
+
+        catCols.forEach((cat, cIdx) => {
+          const pcs = parseSheetNum(clean[cat]);
+          if (pcs > 0) {
+            parsedLogs.push({
+              id: `${baseId}::${cat}`,
+              updatedAt,
+              batchId: idx + 1,
+              time: timeStr,
+              mainPkg,
+              subPkg,
+              polyester,
+              inch44,
+              category: cat,
+              pieces: pcs
+            });
+          }
+        });
+      });
+
+      return parsedLogs;
+    }
+
+    // Merge local and remote logs by unique `id` keeping the entry with newer `updatedAt`
+    function mergeLogsByIdAndTimestamp(localLogs = [], remoteLogs = []) {
+      const mergedMap = new Map();
+
+      const upsert = (item) => {
+        const norm = normalizeLogEntry(item);
+        if (!norm || !norm.id) return;
+        const existing = mergedMap.get(norm.id);
+        const nextTs = Number(norm.updatedAt) || 0;
+        const prevTs = Number(existing?.updatedAt) || 0;
+
+        if (!existing || nextTs >= prevTs) {
+          mergedMap.set(norm.id, {
+            ...existing,
+            ...norm,
+            updatedAt: nextTs || prevTs || Date.now()
+          });
+        }
+      };
+
+      (Array.isArray(remoteLogs) ? remoteLogs : []).forEach(upsert);
+      (Array.isArray(localLogs) ? localLogs : []).forEach(upsert);
+
+      return Array.from(mergedMap.values()).sort((a, b) => (Number(a.updatedAt) || 0) - (Number(b.updatedAt) || 0));
+    }
+
+    async function fetchRemoteSheetLogs(sheetUrl) {
+      const targetUrl = String(sheetUrl || gsheetState.url || '').trim();
+      if (!targetUrl) return [];
+      const pullUrl = `${targetUrl}${targetUrl.includes('?') ? '&' : '?'}action=pull&t=${Date.now()}`;
+      const res = await fetch(pullUrl, { method: 'GET', redirect: 'follow' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (!data || data.ok !== true || !Array.isArray(data.rows)) {
+        throw new Error(data?.error || 'Invalid sheet pull response');
+      }
+      return parseRemoteSheetRowsToLogs(data.rows);
+    }
+
     function loadGoogleSheetSettings() {
       try {
         const savedUrl = (localStorage.getItem(GSHEET_URL_KEY) || '').trim();
@@ -3723,12 +3926,14 @@ function doPost(e) {
       showToast('Google Sheet link disconnected', 'info');
     }
 
-    function buildGoogleSheetSyncPayload() {
-      const grouped = buildGroupedPacketSummary(state.logs);
+    function buildGoogleSheetSyncPayload(logsOverride = null) {
+      const targetLogs = Array.isArray(logsOverride) ? logsOverride : state.logs;
+      const grouped = buildGroupedPacketSummary(targetLogs);
       const nowStamp = new Date().toLocaleString('en-IN', { hour12: false });
 
       const rawRows = grouped.map((g, idx) => ({
-        id: idx + 1,
+        id: `pkt-${g.mainPkg || 'none'}-${g.subPkg || 'direct'}-${g.polyester ? 'p' : 'r'}-${g.inch44 ? '44' : '58'}`,
+        updatedAt: Number(g.updatedAt) || Date.now(),
         timestamp: nowStamp,
         mainPkg: g.mainPkg || '',
         subPkg: g.subPkg || '',
@@ -3748,6 +3953,7 @@ function doPost(e) {
       return {
         action: 'syncAll',
         updatedAt: new Date().toISOString(),
+        allowEmptyWipe: targetLogs.length === 0,
         rawRows,
         partyBillBlocks,
         lessBillAmt
@@ -3809,6 +4015,7 @@ function doPost(e) {
 
         gsheetState.isSyncing = false;
         gsheetState.lastSyncedAt = new Date().toTimeString().slice(0, 5);
+        markSheetSyncedBefore(gsheetState.url);
         clearPendingSyncPayload();
         saveGoogleSheetSettings();
 
@@ -3822,507 +4029,399 @@ function doPost(e) {
         savePendingSyncPayload(payload);
 
         if (!silent) {
-          showToast(`Offline/Error — queued for auto-retry (${gsheetState.lastError})`, 'error');
+          showToast(`Offline/queued: ${gsheetState.lastError}`, 'info');
         }
-        scheduleRetryFlush();
+
+        if (gsheetRetryTimer) clearTimeout(gsheetRetryTimer);
+        gsheetRetryTimer = setTimeout(() => {
+          if (gsheetState.hasPending && gsheetState.url) {
+            flushPendingGoogleSheetQueue(true);
+          }
+        }, 12000);
         return false;
+      }
+    }
+
+    // Safe sync implementing #1 (Pull before first push on fresh device) & #4 (ID + updatedAt merge)
+    async function safeSyncWithGoogleSheet(options = {}) {
+      const { silent = true, forcePullOnly = false, allowInitialPull = true } = options;
+      const sheetUrl = String(gsheetState.url || '').trim();
+      if (!sheetUrl) {
+        if (!silent) openGoogleSheetModal();
+        return false;
+      }
+
+      const firstTimeFreshDevice = allowInitialPull && !hasSyncedSheetBefore(sheetUrl) && state.logs.length === 0;
+
+      if (forcePullOnly || firstTimeFreshDevice) {
+        try {
+          gsheetState.isSyncing = true;
+          updateGoogleSheetStatusUI();
+          const remoteLogs = await fetchRemoteSheetLogs(sheetUrl);
+          const merged = mergeLogsByIdAndTimestamp([], remoteLogs);
+          if (merged.length > 0) {
+            state.logs = merged;
+            if (!state.mainPkg && merged[merged.length - 1]?.mainPkg) {
+              state.mainPkg = merged[merged.length - 1].mainPkg;
+            }
+            renderTables();
+          }
+          markSheetSyncedBefore(sheetUrl);
+          gsheetState.isSyncing = false;
+          gsheetState.lastSyncedAt = new Date().toTimeString().slice(0, 5);
+          gsheetState.lastError = '';
+          saveGoogleSheetSettings();
+          if (!silent) {
+            showToast(
+              merged.length > 0
+                ? `Pulled ${merged.length} existing entry/entries from Google Sheet`
+                : 'Connected — sheet is currently empty',
+              'success'
+            );
+          }
+          return true;
+        } catch (err) {
+          gsheetState.isSyncing = false;
+          gsheetState.lastError = err.message || 'Pull failed';
+          updateGoogleSheetStatusUI();
+          if (!silent) {
+            showToast(`Pull failed: ${gsheetState.lastError}`, 'error');
+          }
+          return false;
+        }
+      }
+
+      // Guard: if a device with 0 local logs clicks Sync Sheet and hasn't synced this URL yet, pull first rather than pushing empty
+      if (!hasSyncedSheetBefore(sheetUrl) && state.logs.length === 0) {
+        return safeSyncWithGoogleSheet({ silent, forcePullOnly: true });
+      }
+
+      // Merge local logs with current remote sheet logs by id + updatedAt before pushing
+      try {
+        const remoteLogs = await fetchRemoteSheetLogs(sheetUrl);
+        const merged = mergeLogsByIdAndTimestamp(state.logs, remoteLogs);
+        const changedFromMerge = merged.length !== state.logs.length ||
+          merged.some((m, i) => !state.logs[i] || m.id !== state.logs[i].id || m.pieces !== state.logs[i].pieces || Number(m.updatedAt) !== Number(state.logs[i].updatedAt));
+        if (changedFromMerge) {
+          state.logs = merged;
+          saveStateToStorage();
+        }
+      } catch (e) {
+        // If remote pull fails temporarily (e.g. offline), still queue/push local state safely
+      }
+
+      const payload = buildGoogleSheetSyncPayload(state.logs);
+      const ok = await pushPayloadToGoogleSheet(payload, silent);
+      if (ok && !silent) {
+        renderTables();
+      }
+      return ok;
+    }
+
+    async function flushPendingGoogleSheetQueue(silent = true) {
+      if (!gsheetState.url) return;
+      try {
+        const raw = localStorage.getItem(GSHEET_PENDING_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          await pushPayloadToGoogleSheet(parsed, silent);
+          return;
+        }
+      } catch (e) {
+        // Ignore
+      }
+      if (gsheetState.hasPending) {
+        await pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), silent);
       }
     }
 
     function scheduleGoogleSheetAutoSync() {
       if (!gsheetState.url || !gsheetState.autoSync) return;
-      const payload = buildGoogleSheetSyncPayload();
-      savePendingSyncPayload(payload);
-
       if (gsheetDebounceTimer) clearTimeout(gsheetDebounceTimer);
       gsheetDebounceTimer = setTimeout(() => {
-        pushPayloadToGoogleSheet(payload, true);
-      }, 1200);
+        safeSyncWithGoogleSheet({ silent: true, allowInitialPull: false });
+      }, 450);
     }
 
-    function scheduleRetryFlush() {
-      if (gsheetRetryTimer) clearTimeout(gsheetRetryTimer);
-      gsheetRetryTimer = setTimeout(() => {
-        flushPendingGoogleSheetSync(true);
-      }, 10000);
-    }
-
-    async function flushPendingGoogleSheetSync(silent = true) {
-      if (!gsheetState.url) return false;
-      try {
-        const pendingRaw = localStorage.getItem(GSHEET_PENDING_KEY);
-        if (!pendingRaw) return true;
-        const payload = JSON.parse(pendingRaw);
-        return await pushPayloadToGoogleSheet(payload, silent);
-      } catch (e) {
-        return false;
-      }
-    }
-
-    async function handleConnectAndTestGoogleSheet(event) {
+    async function handleGoogleSheetConnectSubmit(event) {
       event.preventDefault();
       const input = document.getElementById('gsheetUrlInput');
-      const rawUrl = input ? input.value.trim() : '';
+      const btn = document.getElementById('gsheetConnectTestBtn');
+      const rawUrl = (input ? input.value : '').trim();
+
       if (!rawUrl || !/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec/i.test(rawUrl)) {
-        showToast('Enter a valid https://script.google.com/macros/s/.../exec URL', 'error');
+        showToast('Enter a valid Google Apps Script /exec Web App URL', 'error');
         return;
       }
 
       gsheetState.url = rawUrl;
       gsheetState.isSyncing = true;
-      gsheetState.lastError = '';
-      saveGoogleSheetSettings();
-
-      try {
-        const pingUrl = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}action=ping&t=${Date.now()}`;
-        const res = await fetch(pingUrl, { method: 'GET', redirect: 'follow' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-        const text = await res.text();
-        let data = {};
-        try {
-          data = JSON.parse(text);
-        } catch (e) {
-          throw new Error('Check Web App access is set to "Anyone"');
-        }
-
-        if (!data || data.ok !== true) {
-          throw new Error(data?.error || 'Unexpected response from Apps Script');
-        }
-
-        gsheetState.isSyncing = false;
-        gsheetState.lastSyncedAt = new Date().toTimeString().slice(0, 5);
-        saveGoogleSheetSettings();
-
-        const sheetTitle = data.sheetName ? ` ("${data.sheetName}")` : '';
-        showToast(`Connected permanently to Google Sheet${sheetTitle}!`, 'success');
-
-        if (state.logs.length > 0) {
-          await pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), true);
-        }
-      } catch (err) {
-        gsheetState.isSyncing = false;
-        gsheetState.lastError = err.message || 'Connection failed';
-        saveGoogleSheetSettings();
-        showToast(`Link saved, test failed: ${gsheetState.lastError}`, 'error');
-      }
-    }
-
-    async function pullFromGoogleSheet() {
-      if (!gsheetState.url) {
-        openGoogleSheetModal();
-        showToast('Connect your Google Sheet link first', 'info');
-        return;
-      }
-
-      gsheetState.isSyncing = true;
+      if (btn) btn.textContent = 'Testing...';
       updateGoogleSheetStatusUI();
 
       try {
-        const pullUrl = `${gsheetState.url}${gsheetState.url.includes('?') ? '&' : '?'}action=pull&t=${Date.now()}`;
-        const res = await fetch(pullUrl, { method: 'GET', redirect: 'follow' });
+        const testUrl = `${rawUrl}${rawUrl.includes('?') ? '&' : '?'}action=ping&t=${Date.now()}`;
+        const res = await fetch(testUrl, { method: 'GET', redirect: 'follow' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
         const data = await res.json();
-        if (!data || data.ok !== true || !Array.isArray(data.rows)) {
-          throw new Error(data?.error || 'Invalid sheet response');
+        if (!data || data.ok !== true) {
+          throw new Error(data?.error || 'Script returned ok:false');
         }
 
-        const mappedRows = data.rows.map(r => ({
-          'Main #': r['Main #'] ?? '',
-          'Packet #': r['Packet #'] ?? '',
-          'Polyester': String(r['Category/Material'] || r['Polyester'] || '').toLowerCase().includes('poly') ? 'Yes' : 'No',
-          '44-Inch': String(r['Width'] || r['44-Inch'] || '').includes('44') ? 'Yes' : 'No',
-          '1 Vaar': r['1 Vaar'] ?? 0,
-          '2 Vaar': r['2 Vaar'] ?? 0,
-          '3 Vaar': r['3 Vaar'] ?? 0,
-          '4 Vaar Allover': r['4 Vaar Allover'] ?? 0,
-          '4 Vaar Border': r['4 Vaar Border'] ?? 0
-        }));
-
-        const packets = normalizeImportedSpreadsheetRows(mappedRows);
         gsheetState.isSyncing = false;
         gsheetState.lastSyncedAt = new Date().toTimeString().slice(0, 5);
+        gsheetState.lastError = '';
         saveGoogleSheetSettings();
 
-        if (packets.length === 0) {
-          showToast('Google Sheet Raw_Log is currently empty', 'info');
-          return;
-        }
+        const sheetLabel = data.sheetName ? `"${data.sheetName}"` : 'Google Sheet';
+        showToast(`Connected to ${sheetLabel} — syncing safely`, 'success');
 
-        if (state.logs.length === 0) {
-          commitImportedPackets(packets, 'Google Sheets', 'replace');
-          closeGoogleSheetModal();
-        } else {
-          pendingImportPayload = { packets, fileName: 'Google Sheets (Raw_Log)' };
-          const labelEl = document.getElementById('importChoiceLabel');
-          const banner = document.getElementById('importChoiceBanner');
-          if (labelEl) {
-            labelEl.textContent = `Load ${packets.length} packet(s) pulled from Google Sheets?`;
-          }
-          if (banner) banner.classList.remove('hidden');
-          closeGoogleSheetModal();
-        }
+        // Pull first on fresh/empty device, or merge by ID + timestamp before pushing
+        await safeSyncWithGoogleSheet({ silent: true, allowInitialPull: true });
       } catch (err) {
         gsheetState.isSyncing = false;
-        gsheetState.lastError = err.message || 'Pull failed';
+        gsheetState.lastError = err.message || 'Connection test failed';
+        saveGoogleSheetSettings();
+        showToast(`Test warning: ${gsheetState.lastError} (saved link)`, 'info');
+      } finally {
+        if (btn) btn.textContent = '🔄 Test Link';
         updateGoogleSheetStatusUI();
-        showToast(`Pull failed: ${gsheetState.lastError}`, 'error');
       }
     }
 
-    function copyAppsScriptCode() {
-      const ok = copyTextToClipboard(APPS_SCRIPT_TEMPLATE);
-      showToast(ok ? 'Copied Code.gs — paste into Extensions → Apps Script' : 'Select code preview to copy', ok ? 'success' : 'error');
+    function handleQuickSyncButton() {
+      if (!gsheetState.url) {
+        openGoogleSheetModal();
+        return;
+      }
+      showToast('Pulling & merging sheet by ID + timestamp...', 'info');
+      safeSyncWithGoogleSheet({ silent: false, allowInitialPull: true });
+    }
+
+    function handlePullFromGoogleSheet() {
+      if (!gsheetState.url) {
+        openGoogleSheetModal();
+        return;
+      }
+      showToast('Pulling entries from Google Sheet...', 'info');
+      safeSyncWithGoogleSheet({ silent: false, forcePullOnly: true });
     }
 
     // =========================================================================
-    // 8. CONTINUOUS SPEECH RECOGNITION ENGINE
+    // 8. CONTINUOUS WEB SPEECH API (GUJARATI / HINDI / ENGLISH)
     // =========================================================================
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const SpeechRecognitionClass = window.SpeechRecognition || window.webkitSpeechRecognition;
     let recognition = null;
+    let shouldKeepListening = false;
     let restartTimer = null;
 
-    function updateMicUI(listening) {
-      const btn = document.getElementById('micBtn');
-      const icon = document.getElementById('micIcon');
-      const title = document.getElementById('micBtnTitle');
-      const sub = document.getElementById('micBtnSub');
+    function updateMicUI() {
+      const micBtn = document.getElementById('micBtn');
+      const micIcon = document.getElementById('micIcon');
+      const micTitle = document.getElementById('micBtnTitle');
+      const micSub = document.getElementById('micBtnSub');
       const pill = document.getElementById('micStatusPill');
       const dockBtn = document.getElementById('dockMicBtn');
       const dockIcon = document.getElementById('dockMicIcon');
       const dockLabel = document.getElementById('dockMicLabel');
 
-      if (listening) {
-        if (btn) btn.className = 'w-full min-h-[44px] py-2 px-3 rounded-xl bg-rose-950/80 hover:bg-rose-900/90 text-white font-bold flex items-center justify-center gap-2.5 border border-rose-500 shadow-sm transition mic-active';
-        if (icon) {
-          icon.className = 'w-7 h-7 rounded-full bg-rose-500 text-white flex items-center justify-center text-sm font-extrabold shrink-0';
-          icon.textContent = '⏹';
+      if (state.isListening) {
+        if (micBtn) {
+          micBtn.className = 'w-full min-h-[44px] py-2 px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold flex items-center justify-center gap-2.5 border border-rose-400 shadow-md transition active:scale-[0.99] mic-active';
         }
-        if (title) title.textContent = 'Listening Continuously — Tap to Stop';
-        if (sub) sub.textContent = 'Instant processing • Say numbers, categories, packets, or "Pachad"';
+        if (micIcon) {
+          micIcon.className = 'w-7 h-7 rounded-full bg-white text-rose-600 flex items-center justify-center text-sm font-extrabold shrink-0';
+          micIcon.textContent = '⏹';
+        }
+        if (micTitle) micTitle.textContent = 'Continuous Voice Active — Tap to Stop';
+        if (micSub) micSub.textContent = 'Auto-restarts seamlessly • speak anytime';
         if (pill) {
-          pill.className = 'px-1.5 py-0.5 rounded-full bg-rose-950 text-rose-200 border border-rose-600 text-[9px] font-extrabold';
-          pill.textContent = 'LIVE • INSTANT';
+          pill.className = 'px-1.5 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-600/60 text-[9px] font-extrabold';
+          pill.textContent = 'LIVE CONTINUOUS';
         }
-        if (dockBtn) dockBtn.className = 'col-span-2 min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition mic-active';
+        if (dockBtn) {
+          dockBtn.className = 'col-span-2 min-h-[40px] px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98] mic-active';
+        }
         if (dockIcon) dockIcon.textContent = '⏹';
         if (dockLabel) dockLabel.textContent = 'Stop Voice';
       } else {
-        if (btn) btn.className = 'w-full min-h-[44px] py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center gap-2.5 border border-slate-600 shadow-sm transition active:scale-[0.99]';
-        if (icon) {
-          icon.className = 'w-7 h-7 rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center text-sm font-extrabold shrink-0';
-          icon.textContent = '🎤';
+        if (micBtn) {
+          micBtn.className = 'w-full min-h-[44px] py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold flex items-center justify-center gap-2.5 border border-slate-600 shadow-sm transition active:scale-[0.99]';
         }
-        if (title) title.textContent = 'Tap to Start Continuous Voice';
-        if (sub) sub.textContent = 'Listens continuously • instant processing & audio cues';
+        if (micIcon) {
+          micIcon.className = 'w-7 h-7 rounded-full bg-emerald-400 text-slate-950 flex items-center justify-center text-sm font-extrabold shrink-0';
+          micIcon.textContent = '🎤';
+        }
+        if (micTitle) micTitle.textContent = 'Tap to Start Continuous Voice';
+        if (micSub) micSub.textContent = 'Listens continuously • instant processing & audio cues';
         if (pill) {
           pill.className = 'px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 text-[9px] font-extrabold';
           pill.textContent = 'MIC IDLE';
         }
-        if (dockBtn) dockBtn.className = 'col-span-2 min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]';
+        if (dockBtn) {
+          dockBtn.className = 'col-span-2 min-h-[40px] px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-1.5 shadow-sm transition active:scale-[0.98]';
+        }
         if (dockIcon) dockIcon.textContent = '🎤';
         if (dockLabel) dockLabel.textContent = 'Start Voice';
       }
     }
 
-    function initSpeechRecognition() {
-      if (!SpeechRecognition) return null;
-      const rec = new SpeechRecognition();
+    function createSpeechRecognizer() {
+      if (!SpeechRecognitionClass) return null;
+      const rec = new SpeechRecognitionClass();
       rec.continuous = true;
       rec.interimResults = true;
       rec.maxAlternatives = 3;
       rec.lang = state.voiceLang || 'en-IN';
 
-      rec.onresult = (event) => {
-        let interimText = '';
-        let finalText = '';
+      rec.onstart = () => {
+        state.isListening = true;
+        updateMicUI();
+      };
 
+      rec.onresult = (event) => {
+        let interimTranscript = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
-          const transcript = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) {
-            finalText += ` ${transcript}`;
+          const res = event.results[i];
+          const transcript = res[0] ? res[0].transcript : '';
+          if (res.isFinal) {
+            if (transcript.trim()) {
+              processVoiceOrTextCommand(transcript.trim());
+            }
           } else {
-            interimText += ` ${transcript}`;
+            interimTranscript += transcript;
           }
         }
-
-        const liveEl = document.getElementById('liveTranscript');
-        if (interimText.trim() && liveEl) {
-          liveEl.textContent = `"${interimText.trim()}"...`;
-        }
-
-        if (finalText.trim()) {
-          processVoiceOrTextCommand(finalText.trim());
+        if (interimTranscript.trim()) {
+          const liveEl = document.getElementById('liveTranscript');
+          if (liveEl) liveEl.textContent = `Hearing: "${interimTranscript.trim()}"...`;
         }
       };
 
       rec.onerror = (event) => {
         if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+          shouldKeepListening = false;
           state.isListening = false;
-          updateMicUI(false);
+          updateMicUI();
           showToast('Microphone permission denied by browser', 'error');
         }
       };
 
       rec.onend = () => {
-        if (state.isListening) {
+        state.isListening = false;
+        updateMicUI();
+        if (shouldKeepListening) {
           if (restartTimer) clearTimeout(restartTimer);
           restartTimer = setTimeout(() => {
-            if (!state.isListening) return;
+            if (!shouldKeepListening) return;
             try {
-              rec.lang = state.voiceLang || 'en-IN';
-              rec.start();
+              recognition = createSpeechRecognizer();
+              if (recognition) recognition.start();
             } catch (e) {
-              // Ignore rapid restart race
+              // Retry on next tick
             }
           }, 120);
-        } else {
-          updateMicUI(false);
         }
       };
 
       return rec;
     }
 
-    function toggleMic() {
+    function toggleVoiceListening() {
       ensureAudioCtx();
-      stopAllTrainingMic();
-      stopPivotVoiceInput();
+      if (!SpeechRecognitionClass) {
+        showToast('Web Speech API unavailable — use the Type or Test Command box', 'error');
+        return;
+      }
 
-      if (state.isListening) {
+      if (shouldKeepListening || state.isListening) {
+        shouldKeepListening = false;
         state.isListening = false;
-        if (restartTimer) {
-          clearTimeout(restartTimer);
-          restartTimer = null;
-        }
+        if (restartTimer) clearTimeout(restartTimer);
         try {
           if (recognition) recognition.stop();
         } catch (e) {
-          // Ignore stop error
+          // Ignore stop errors
         }
-        updateMicUI(false);
-        showToast('Voice listening stopped', 'info');
+        updateMicUI();
+        showToast('Continuous voice stopped', 'info');
         return;
       }
 
-      if (!SpeechRecognition) {
-        showToast('Speech Recognition not supported — use Type/Test box below', 'info');
-        const simInput = document.getElementById('simInput');
-        if (simInput) simInput.focus();
-        return;
-      }
-
+      shouldKeepListening = true;
+      recognition = createSpeechRecognizer();
       if (!recognition) {
-        recognition = initSpeechRecognition();
+        shouldKeepListening = false;
+        showToast('Could not initialize speech recognition', 'error');
+        return;
       }
-      if (recognition) {
-        recognition.lang = state.voiceLang || 'en-IN';
-      }
-
-      state.isListening = true;
-      updateMicUI(true);
 
       try {
         recognition.start();
-        showToast('Continuous voice active (instant mode)', 'success');
+        showToast('Continuous voice started — speak anytime', 'success');
       } catch (e) {
+        shouldKeepListening = false;
         state.isListening = false;
-        updateMicUI(false);
-        showToast('Could not start microphone — check permissions', 'error');
+        updateMicUI();
+        showToast('Unable to start microphone', 'error');
       }
     }
 
     // =========================================================================
-    // 9. VOICE & ACCENT TRAINER MODAL (CATEGORIES, 1-100 CARDS, CUSTOM FIX)
+    // 9. VOICE & ACCENT TRAINER (CATEGORIES, 1-100 CARDS & CUSTOM FIX)
     // =========================================================================
     const CALIBRATION_PROMPTS = [
-      { prompt: '1 Vaar', norm: '1 vaar', tag: 'CATEGORY', hint: 'Say: "1 Vaar", "One vaar", or "૧ વાર"' },
-      { prompt: '2 Vaar', norm: '2 vaar', tag: 'CATEGORY', hint: 'Say: "2 Vaar", "Be vaar", "Do vaar", or "૨ વાર"' },
-      { prompt: '3 Vaar', norm: '3 vaar', tag: 'CATEGORY', hint: 'Say: "3 Vaar", "Tran vaar", "Teen vaar", or "૩ વાર"' },
-      { prompt: '4 Vaar Allover', norm: '4 vaar', tag: 'CATEGORY', hint: 'Say: "4 Vaar", "Char vaar", or "૪ વાર"' },
-      { prompt: '4 Vaar Border', norm: '4 vaar border', tag: 'CATEGORY', hint: 'Say: "4 Vaar Border", "Border", or "બોર્ડર"' },
-      { prompt: 'Main 12345', norm: 'main 12345', tag: 'MAIN #', hint: 'Say: "Main 12345" or "Main 59 59 5"' },
-      { prompt: 'Packet 12', norm: 'packet 12', tag: 'PACKET #', hint: 'Say: "Packet 12" or "પેકેટ 12"' },
-      { prompt: 'Direct', norm: 'direct', tag: 'DIRECT', hint: 'Say: "Direct" or "ડાયરેક્ટ"' },
-      { prompt: 'Polyester 44-Inch', norm: 'polyester 44', tag: 'MODIFIER', hint: 'Say: "Polyester 44" or "પોલિએસ્ટર 44"' },
-      { prompt: 'Pachad (Undo)', norm: 'pachad', tag: 'UNDO', hint: 'Say: "Pachad" or "પાછળ"' }
+      { type: 'CATEGORY', target: '1 Vaar', norm: '1 vaar', hint: 'Say: "1 Vaar", "Ek vaar", or "1 war"' },
+      { type: 'CATEGORY', target: '2 Vaar', norm: '2 vaar', hint: 'Say: "2 Vaar", "Be vaar", or "Do vaar"' },
+      { type: 'CATEGORY', target: '3 Vaar', norm: '3 vaar', hint: 'Say: "3 Vaar", "Tran vaar", or "Teen vaar"' },
+      { type: 'CATEGORY', target: '4 Vaar Allover', norm: '4 vaar allover', hint: 'Say: "4 Vaar" or "Char vaar"' },
+      { type: 'CATEGORY', target: '4 Vaar Border', norm: '4 vaar border', hint: 'Say: "4 Vaar Border" or "Char vaar border"' },
+      { type: 'COMMAND', target: 'Main Package #', norm: 'main', hint: 'Say: "Main 59595" or "Main 12345"' },
+      { type: 'COMMAND', target: 'Smaller Packet #', norm: 'packet', hint: 'Say: "Packet 59" or "Packet 12"' },
+      { type: 'COMMAND', target: 'Polyester', norm: 'polyester', hint: 'Say: "Polyester" or "Poly"' },
+      { type: 'COMMAND', target: '44-Inch Width', norm: '44', hint: 'Say: "44 inch" or "Chummalis inch"' },
+      { type: 'COMMAND', target: 'Undo ("Pachad")', norm: 'pachad', hint: 'Say: "Pachad" or "Undo"' }
     ];
 
+    const REPS_PER_PROMPT = 5;
     let calibIndex = 0;
-    let calibPassCount = 0;
-    const CALIB_PASSES_REQUIRED = 5;
-    let isCalibListening = false;
-    let isSweepListening = false;
-    let customActiveTarget = '';
-    let isCustomListening = false;
-    let selectedTeachNumber = null;
-    let isSingleNumberListening = false;
+    let calibRepCount = 0;
+    let isCalibrating = false;
+    let isNumberSweeping = false;
+    let singleTeachNumber = null;
+    let customCalibTargetRaw = '';
+    let customCalibTargetNorm = '';
+    let isCustomCalibrating = false;
     let trainerRecognition = null;
-    let learnedNumbersSet = new Set();
+    let trainerRestartTimer = null;
 
-    function openTrainerModal() {
-      if (state.isListening) {
-        toggleMic();
-      }
-      stopPivotVoiceInput();
-      const modal = document.getElementById('trainerModal');
-      if (!modal) return;
-      modal.classList.remove('hidden');
-      modal.classList.add('flex');
-      renderCalibrationPrompt();
-      renderNumberFlashcards();
-      renderLearnedRulesDrawer();
-    }
+    const practicedNumbers = new Set();
 
-    function closeTrainerModal() {
-      stopAllTrainingMic();
-      const modal = document.getElementById('trainerModal');
-      if (!modal) return;
-      modal.classList.add('hidden');
-      modal.classList.remove('flex');
-    }
-
-    function switchTrainerTab(tabName) {
-      stopAllTrainingMic();
-      const coreBtn = document.getElementById('trainerTabCoreBtn');
-      const numBtn = document.getElementById('trainerTabNumbersBtn');
-      const cusBtn = document.getElementById('trainerTabCustomBtn');
-      const corePane = document.getElementById('trainerCorePane');
-      const numPane = document.getElementById('trainerNumbersPane');
-      const cusPane = document.getElementById('trainerCustomPane');
-
-      const activeTabCls = 'min-h-[42px] py-2 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold bg-indigo-600 text-white shadow-sm flex items-center justify-center gap-1 transition';
-      const idleTabCls = 'min-h-[42px] py-2 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold text-slate-300 hover:text-white flex items-center justify-center gap-1 transition';
-
-      if (coreBtn) coreBtn.className = tabName === 'core' ? activeTabCls : idleTabCls;
-      if (numBtn) numBtn.className = tabName === 'numbers' ? activeTabCls : idleTabCls;
-      if (cusBtn) cusBtn.className = tabName === 'custom' ? activeTabCls : idleTabCls;
-
-      if (corePane) corePane.classList.toggle('hidden', tabName !== 'core');
-      if (numPane) numPane.classList.toggle('hidden', tabName !== 'numbers');
-      if (cusPane) cusPane.classList.toggle('hidden', tabName !== 'custom');
-
-      if (tabName === 'numbers') renderNumberFlashcards();
-      if (tabName === 'core') renderCalibrationPrompt();
-    }
-
-    function renderCalibrationPrompt() {
-      const item = CALIBRATION_PROMPTS[calibIndex] || CALIBRATION_PROMPTS[0];
-      const stepEl = document.getElementById('calibStepLabel');
-      const tagEl = document.getElementById('calibCategoryTag');
-      const repBadge = document.getElementById('calibRepBadge');
-      const promptEl = document.getElementById('calibTargetPrompt');
-      const hintEl = document.getElementById('calibTargetHint');
-      const dotsEl = document.getElementById('calibRepDots');
-
-      const displayPass = Math.min(calibPassCount + 1, CALIB_PASSES_REQUIRED);
-      if (stepEl) stepEl.textContent = `Step ${calibIndex + 1} of ${CALIBRATION_PROMPTS.length}`;
-      if (tagEl) tagEl.textContent = item.tag;
-      if (repBadge) repBadge.textContent = `Pass ${displayPass} / ${CALIB_PASSES_REQUIRED}`;
-      if (promptEl) promptEl.textContent = item.prompt;
-      if (hintEl) hintEl.textContent = item.hint;
-
-      if (dotsEl) {
-        const dots = dotsEl.children;
-        for (let i = 0; i < dots.length; i++) {
-          dots[i].className = i < calibPassCount
-            ? 'h-2 rounded-full bg-emerald-500 transition-all'
-            : (i === calibPassCount && isCalibListening
-              ? 'h-2 rounded-full bg-amber-400 animate-pulse transition-all'
-              : 'h-2 rounded-full bg-slate-800 transition-all');
+    function extractAllNumbersFromSpoken(rawSpoken) {
+      const found = [];
+      const norm = normalizeText(rawSpoken);
+      const tokens = norm.split(/\s+/).filter(Boolean);
+      for (const tok of tokens) {
+        if (/^\d+$/.test(tok)) {
+          const val = parseInt(tok, 10);
+          if (val >= 1 && val <= 100) {
+            found.push(val);
+          }
         }
       }
 
-      const btn = document.getElementById('calibToggleBtn');
-      const btnText = document.getElementById('calibBtnText');
-      if (btn && btnText) {
-        if (isCalibListening) {
-          btn.className = 'w-full min-h-[48px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition mic-active';
-          btnText.textContent = `Listening Pass ${displayPass}/5 — Tap to Stop`;
-        } else {
-          btn.className = 'w-full min-h-[48px] py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition active:scale-[0.99]';
-          btnText.textContent = 'Start Category & Command Training';
+      const rawLower = String(rawSpoken || '').toLowerCase();
+      for (const [word, val] of SORTED_INDIC_NUMBER_ENTRIES) {
+        if (val >= 1 && val <= 100 && !found.includes(val)) {
+          if (/[^\x00-\x7F]/.test(word)) {
+            if (rawLower.includes(word)) found.push(val);
+          } else {
+            const re = new RegExp(`\\b${escapeRegExp(word)}\\b`, 'i');
+            if (re.test(rawLower)) found.push(val);
+          }
         }
       }
-    }
-
-    function nextCalibPrompt() {
-      calibIndex = (calibIndex + 1) % CALIBRATION_PROMPTS.length;
-      calibPassCount = 0;
-      renderCalibrationPrompt();
-    }
-
-    function prevCalibPrompt() {
-      calibIndex = (calibIndex - 1 + CALIBRATION_PROMPTS.length) % CALIBRATION_PROMPTS.length;
-      calibPassCount = 0;
-      renderCalibrationPrompt();
-    }
-
-    function appendCalibLog(line) {
-      const box = document.getElementById('calibTranscriptBox');
-      if (!box) return;
-      box.value = box.value ? `${box.value}\n${line}` : line;
-      box.scrollTop = box.scrollHeight;
-    }
-
-    function learnSpokenAlias(rawSpoken, canonicalTarget) {
-      const cleanedSpoken = String(rawSpoken || '')
-        .toLowerCase()
-        .replace(/[.…"'“”‘’!?:/\\-]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      const target = String(canonicalTarget || '').toLowerCase().trim();
-      if (!cleanedSpoken || !target || cleanedSpoken === target) return;
-      learnedAliases[cleanedSpoken] = target;
-      saveLearnedAliases();
-      renderLearnedRulesDrawer();
-    }
-
-    function renderLearnedRulesDrawer() {
-      const badge = document.getElementById('learnedCountDrawerBadge');
-      const list = document.getElementById('learnedRulesList');
-      const entries = Object.entries(learnedAliases);
-      if (badge) badge.textContent = String(entries.length);
-      if (!list) return;
-
-      if (entries.length === 0) {
-        list.innerHTML = '<span class="text-[11px] text-slate-400">No custom rules saved yet.</span>';
-        return;
-      }
-
-      list.innerHTML = entries.map(([phrase, target]) => `
-        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 border border-emerald-600/50 text-[11px] font-bold text-slate-100">
-          <span>"${escapeHtml(phrase)}" → <strong>${escapeHtml(target)}</strong></span>
-          <button type="button" data-del-alias="${escapeHtml(phrase)}" class="del-alias-btn text-rose-300 hover:text-rose-200 font-extrabold ml-0.5">✕</button>
-        </span>
-      `).join('');
-    }
-
-    function toggleLearnedRulesDrawer() {
-      const drawer = document.getElementById('learnedRulesDrawer');
-      if (drawer) drawer.classList.toggle('hidden');
-    }
-
-    function copyCalibrationTranscript() {
-      const box = document.getElementById('calibTranscriptBox');
-      if (!box || !box.value.trim()) {
-        showToast('Training log is empty', 'info');
-        return;
-      }
-      copyTextToClipboard(box.value);
-      showToast('Copied training log', 'success');
-    }
-
-    function clearLearnedAliases() {
-      learnedAliases = {};
-      learnedNumbersSet.clear();
-      saveLearnedAliases();
-      renderLearnedRulesDrawer();
-      renderNumberFlashcards();
-      const box = document.getElementById('calibTranscriptBox');
-      if (box) box.value = '';
-      showToast('Cleared all learned rules & 1-100 progress', 'info');
+      return found;
     }
 
     function renderNumberFlashcards() {
@@ -4330,309 +4429,469 @@ function doPost(e) {
       const prog = document.getElementById('countFlashcardProgress');
       if (!grid) return;
 
-      if (prog) prog.textContent = `${learnedNumbersSet.size} / 100`;
+      if (prog) {
+        prog.textContent = `${practicedNumbers.size} / 100`;
+      }
 
       let html = '';
       for (let n = 1; n <= 100; n++) {
-        const isDone = learnedNumbersSet.has(n);
-        const isSelected = selectedTeachNumber === n;
-        let cls = 'min-h-[32px] rounded-lg mono text-xs font-extrabold flex items-center justify-center transition cursor-pointer ';
-        if (isSelected) {
-          cls += 'bg-amber-400 text-slate-950 ring-2 ring-amber-200 scale-105';
-        } else if (isDone) {
-          cls += 'bg-emerald-600 text-white hover:bg-emerald-500';
-        } else {
-          cls += 'bg-slate-900 text-slate-200 border border-slate-700 hover:bg-slate-800 hover:border-amber-400';
+        const done = practicedNumbers.has(n);
+        const isTeachingThis = singleTeachNumber === n;
+        let cls = 'bg-slate-800 text-slate-200 border-slate-700 hover:border-amber-400';
+        if (isTeachingThis) {
+          cls = 'bg-amber-400 text-slate-950 border-amber-200 ring-2 ring-amber-300';
+        } else if (done) {
+          cls = 'bg-emerald-600 text-white border-emerald-400';
         }
-        html += `<button type="button" data-teach-num="${n}" class="teach-num-tile ${cls}">${n}</button>`;
+        html += `<button type="button" data-flash-num="${n}" title="Number ${n} — tap to teach pronunciation" class="flashcard-num-btn mono min-h-[30px] rounded-md border text-[11px] font-extrabold flex items-center justify-center transition ${cls}">${n}</button>`;
       }
       grid.innerHTML = html;
     }
 
-    function resetCountFlashcards() {
-      learnedNumbersSet.clear();
-      selectedTeachNumber = null;
-      const teachBox = document.getElementById('singleNumberTeachBox');
-      if (teachBox) teachBox.classList.add('hidden');
-      renderNumberFlashcards();
-      showToast('1–100 flashcard progress reset', 'info');
-    }
-
-    function startTeachSingleNumber(num) {
-      selectedTeachNumber = num;
-      const teachBox = document.getElementById('singleNumberTeachBox');
+    function openSingleNumberTeach(num) {
+      singleTeachNumber = num;
+      const box = document.getElementById('singleNumberTeachBox');
       const badge = document.getElementById('singleNumberTargetBadge');
-      if (badge) badge.textContent = String(num);
-      if (teachBox) teachBox.classList.remove('hidden');
-      renderNumberFlashcards();
-
-      if (!SpeechRecognition) return;
-      isSingleNumberListening = true;
-      isCalibListening = false;
-      isSweepListening = false;
-      isCustomListening = false;
-      startTrainerSpeechEngine();
-    }
-
-    function markSelectedNumberGreen() {
-      if (selectedTeachNumber === null) return;
-      learnedNumbersSet.add(selectedTeachNumber);
-      appendCalibLog(`✓ Marked ${selectedTeachNumber} OK`);
-      cancelSingleNumberTeach();
-      renderNumberFlashcards();
-    }
-
-    function cancelSingleNumberTeach() {
-      selectedTeachNumber = null;
-      isSingleNumberListening = false;
-      const teachBox = document.getElementById('singleNumberTeachBox');
-      if (teachBox) teachBox.classList.add('hidden');
-      stopTrainerSpeechEngineOnly();
-      renderNumberFlashcards();
-    }
-
-    function appendCustomToken(tok) {
-      const input = document.getElementById('customCalibTargetInput');
-      if (!input) return;
-      const cur = input.value.trim();
-      input.value = cur ? `${cur} ${tok}` : tok;
-      input.focus();
-    }
-
-    function clearCustomBuilderInput() {
-      const input = document.getElementById('customCalibTargetInput');
-      if (input) input.value = '';
-    }
-
-    function addCustomCalibPrompt(event) {
-      event.preventDefault();
-      const input = document.getElementById('customCalibTargetInput');
-      const rawTarget = input ? input.value.trim() : '';
-      if (!rawTarget) return;
-
-      customActiveTarget = rawTarget;
-      isCustomListening = true;
-      isCalibListening = false;
-      isSweepListening = false;
-      isSingleNumberListening = false;
-
-      const box = document.getElementById('customActiveTargetBox');
-      const lbl = document.getElementById('customActiveTargetLabel');
-      if (lbl) lbl.textContent = rawTarget;
       if (box) box.classList.remove('hidden');
+      if (badge) badge.textContent = String(num);
+      renderNumberFlashcards();
+      appendCalibLog(`🎯 Tap-to-teach number ${num} — speak "${num}" clearly.`);
+      if (!trainerRecognition && SpeechRecognitionClass) {
+        startTrainerSession('numbers-single');
+      }
+    }
 
-      if (!SpeechRecognition) {
-        showToast(`Saved custom target "${rawTarget}"`, 'info');
+    function closeSingleNumberTeach(markAsDone = false) {
+      if (markAsDone && singleTeachNumber !== null) {
+        practicedNumbers.add(singleTeachNumber);
+      }
+      singleTeachNumber = null;
+      const box = document.getElementById('singleNumberTeachBox');
+      if (box) box.classList.add('hidden');
+      renderNumberFlashcards();
+    }
+
+    function toggleNumberSweep() {
+      if (isNumberSweeping) {
+        stopTrainerSession();
+        showToast('1–100 sweep stopped', 'info');
         return;
       }
-      startTrainerSpeechEngine();
+      startTrainerSession('numbers-sweep');
     }
 
-    function stopTrainerSpeechEngineOnly() {
-      if (trainerRecognition) {
-        try {
-          trainerRecognition.onresult = null;
-          trainerRecognition.onerror = null;
-          trainerRecognition.onend = null;
-          trainerRecognition.stop();
-        } catch (e) {
-          // Ignore stop errors
-        }
-        trainerRecognition = null;
+    function resetNumberFlashcards() {
+      practicedNumbers.clear();
+      singleTeachNumber = null;
+      const box = document.getElementById('singleNumberTeachBox');
+      if (box) box.classList.add('hidden');
+      renderNumberFlashcards();
+      showToast('1–100 flashcards reset', 'info');
+    }
+
+    function switchTrainerTab(tabName) {
+      const coreBtn = document.getElementById('trainerTabCoreBtn');
+      const numBtn = document.getElementById('trainerTabNumbersBtn');
+      const custBtn = document.getElementById('trainerTabCustomBtn');
+      const corePane = document.getElementById('trainerCorePane');
+      const numPane = document.getElementById('trainerNumbersPane');
+      const custPane = document.getElementById('trainerCustomPane');
+
+      const activeCls = 'min-h-[42px] py-2 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold bg-indigo-600 text-white shadow-sm flex items-center justify-center gap-1 transition';
+      const idleCls = 'min-h-[42px] py-2 px-2 rounded-lg text-[11px] sm:text-xs font-extrabold text-slate-300 hover:text-white flex items-center justify-center gap-1 transition';
+
+      if (coreBtn) coreBtn.className = tabName === 'core' ? activeCls : idleCls;
+      if (numBtn) numBtn.className = tabName === 'numbers' ? activeCls : idleCls;
+      if (custBtn) custBtn.className = tabName === 'custom' ? activeCls : idleCls;
+
+      if (corePane) corePane.classList.toggle('hidden', tabName !== 'core');
+      if (numPane) numPane.classList.toggle('hidden', tabName !== 'numbers');
+      if (custPane) custPane.classList.toggle('hidden', tabName !== 'custom');
+
+      if (tabName === 'numbers') {
+        renderNumberFlashcards();
       }
     }
 
-    function stopAllTrainingMic() {
-      isCalibListening = false;
-      isSweepListening = false;
-      isCustomListening = false;
-      isSingleNumberListening = false;
-      customActiveTarget = '';
-      stopTrainerSpeechEngineOnly();
+    function appendCalibLog(line) {
+      const box = document.getElementById('calibTranscriptBox');
+      if (!box) return;
+      const ts = new Date().toTimeString().slice(0, 8);
+      box.value = `${box.value ? box.value + '\n' : ''}[${ts}] ${line}`;
+      box.scrollTop = box.scrollHeight;
+    }
 
-      const customBox = document.getElementById('customActiveTargetBox');
-      if (customBox) customBox.classList.add('hidden');
+    function updateLearnedDrawerUI() {
+      const badge = document.getElementById('learnedCountDrawerBadge');
+      const list = document.getElementById('learnedRulesList');
+      const entries = Object.entries(learnedAliases || {});
+      if (badge) badge.textContent = String(entries.length);
+      if (!list) return;
 
-      const sweepBtn = document.getElementById('numbersSweepBtn');
-      const sweepText = document.getElementById('numbersSweepText');
-      if (sweepBtn) sweepBtn.classList.remove('bg-rose-600', 'text-white', 'mic-active');
-      if (sweepText) sweepText.textContent = 'Sweep Count';
+      if (entries.length === 0) {
+        list.innerHTML = '<span class="text-slate-400 text-[11px]">No custom rules learned yet.</span>';
+        return;
+      }
 
+      list.innerHTML = entries.map(([spoken, mapped]) => `
+        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-900 border border-emerald-700/50 text-[11px] font-bold text-emerald-200">
+          <span>"${escapeHtml(spoken)}" → <strong class="text-white">${escapeHtml(mapped)}</strong></span>
+          <button type="button" data-del-rule="${escapeHtml(spoken)}" class="del-rule-btn text-rose-300 hover:text-rose-100 font-extrabold ml-0.5">✕</button>
+        </span>
+      `).join('');
+    }
+
+    function toggleLearnedRulesDrawer() {
+      const drawer = document.getElementById('learnedRulesDrawer');
+      if (!drawer) return;
+      drawer.classList.toggle('hidden');
+      updateLearnedDrawerUI();
+    }
+
+    function deleteLearnedRule(spokenKey) {
+      if (learnedAliases && Object.prototype.hasOwnProperty.call(learnedAliases, spokenKey)) {
+        delete learnedAliases[spokenKey];
+        saveLearnedAliases();
+        updateLearnedDrawerUI();
+        appendCalibLog(`🗑 Removed rule for "${spokenKey}"`);
+      }
+    }
+
+    function resetAllLearnedRules() {
+      learnedAliases = {};
+      saveLearnedAliases();
+      practicedNumbers.clear();
+      calibIndex = 0;
+      calibRepCount = 0;
+      renderCalibrationPrompt();
+      renderNumberFlashcards();
+      updateLearnedDrawerUI();
+      appendCalibLog('♻ Reset all learned accent rules and progress.');
+      showToast('All accent training rules reset', 'info');
+    }
+
+    function renderCalibrationPrompt() {
+      const item = CALIBRATION_PROMPTS[calibIndex] || CALIBRATION_PROMPTS[0];
+      const stepLabel = document.getElementById('calibStepLabel');
+      const catTag = document.getElementById('calibCategoryTag');
+      const repBadge = document.getElementById('calibRepBadge');
+      const dotsEl = document.getElementById('calibRepDots');
+      const promptEl = document.getElementById('calibTargetPrompt');
+      const hintEl = document.getElementById('calibTargetHint');
+
+      if (stepLabel) stepLabel.textContent = `Step ${calibIndex + 1} of ${CALIBRATION_PROMPTS.length}`;
+      if (catTag) catTag.textContent = item.type;
+      if (repBadge) repBadge.textContent = `Pass ${Math.min(calibRepCount + 1, REPS_PER_PROMPT)} / ${REPS_PER_PROMPT}`;
+
+      if (dotsEl) {
+        dotsEl.innerHTML = Array.from({ length: REPS_PER_PROMPT }, (_, i) => {
+          const cls = i < calibRepCount
+            ? 'h-2 rounded-full bg-emerald-400'
+            : (i === calibRepCount ? 'h-2 rounded-full bg-amber-400' : 'h-2 rounded-full bg-slate-800');
+          return `<div class="${cls}"></div>`;
+        }).join('');
+      }
+
+      if (promptEl) promptEl.textContent = item.target;
+      if (hintEl) hintEl.textContent = item.hint;
+    }
+
+    function stepCalibrationPrompt(delta) {
+      calibIndex = (calibIndex + delta + CALIBRATION_PROMPTS.length) % CALIBRATION_PROMPTS.length;
+      calibRepCount = 0;
       renderCalibrationPrompt();
     }
 
-    function startTrainerSpeechEngine() {
-      stopTrainerSpeechEngineOnly();
-      if (!SpeechRecognition) return;
+    function autoLearnAlias(rawSpoken, targetNorm) {
+      const cleanedSpoken = String(rawSpoken || '')
+        .toLowerCase()
+        .replace(/[.…"'“”‘’!?:/\\-]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
 
+      if (!cleanedSpoken || !targetNorm) return;
+      if (cleanedSpoken === targetNorm) return;
+      if (cleanedSpoken.length > 48) return;
+
+      learnedAliases[cleanedSpoken] = targetNorm;
+      saveLearnedAliases();
+      updateLearnedDrawerUI();
+      appendCalibLog(`🧠 Learned: "${cleanedSpoken}" → "${targetNorm}"`);
+    }
+
+    function handleTrainerTranscript(rawSpoken) {
+      const spoken = String(rawSpoken || '').trim();
+      if (!spoken) return;
+
+      const detectedNums = extractAllNumbersFromSpoken(spoken);
+      if (detectedNums.length > 0) {
+        detectedNums.forEach(n => practicedNumbers.add(n));
+        renderNumberFlashcards();
+      }
+
+      if (singleTeachNumber !== null) {
+        const targetNum = singleTeachNumber;
+        const normSpoken = normalizeText(spoken);
+        const hasTarget = detectedNums.includes(targetNum) || normSpoken.split(/\s+/).includes(String(targetNum));
+        if (hasTarget || detectedNums.length > 0 || normSpoken.trim().length > 0) {
+          autoLearnAlias(spoken, String(targetNum));
+          practicedNumbers.add(targetNum);
+          appendCalibLog(`✓ Taught number ${targetNum} from "${spoken}"`);
+          playTone(880, 0.09, 0, 'sine', 0.18);
+          flashScreen('green');
+          closeSingleNumberTeach(true);
+        }
+        return;
+      }
+
+      if (isCustomCalibrating && customCalibTargetNorm) {
+        autoLearnAlias(spoken, customCalibTargetNorm);
+        appendCalibLog(`✓ Custom target "${customCalibTargetRaw}" trained from "${spoken}"`);
+        playTone(920, 0.1, 0, 'sine', 0.2);
+        flashScreen('green');
+        showToast(`Learned "${customCalibTargetRaw}"`, 'success');
+        stopTrainerSession();
+        return;
+      }
+
+      if (isNumberSweeping) {
+        if (detectedNums.length > 0) {
+          appendCalibLog(`🔢 Heard "${spoken}" → marked [${detectedNums.join(', ')}] (${practicedNumbers.size}/100)`);
+          playTone(840, 0.07, 0, 'sine', 0.15);
+          flashScreen('green');
+        }
+        return;
+      }
+
+      if (isCalibrating) {
+        const item = CALIBRATION_PROMPTS[calibIndex] || CALIBRATION_PROMPTS[0];
+        const normHeard = normalizeText(spoken);
+        autoLearnAlias(spoken, item.norm);
+        calibRepCount++;
+        appendCalibLog(`✓ [${item.target}] Pass ${calibRepCount}/${REPS_PER_PROMPT} ← "${spoken}" [norm: ${normHeard}]`);
+        playTone(860, 0.08, 0, 'sine', 0.18);
+        flashScreen('green');
+
+        if (calibRepCount >= REPS_PER_PROMPT) {
+          calibRepCount = 0;
+          calibIndex = (calibIndex + 1) % CALIBRATION_PROMPTS.length;
+        }
+        renderCalibrationPrompt();
+      }
+    }
+
+    function updateTrainerButtonsUI() {
+      const calibBtn = document.getElementById('calibToggleBtn');
+      const calibIcon = document.getElementById('calibBtnIcon');
+      const calibText = document.getElementById('calibBtnText');
+
+      const sweepBtn = document.getElementById('numbersSweepBtn');
+      const sweepIcon = document.getElementById('numbersSweepIcon');
+      const sweepText = document.getElementById('numbersSweepText');
+
+      const custBox = document.getElementById('customActiveTargetBox');
+      const custLbl = document.getElementById('customActiveTargetLabel');
+
+      if (isCalibrating) {
+        if (calibBtn) calibBtn.className = 'w-full min-h-[48px] py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition mic-active';
+        if (calibIcon) calibIcon.textContent = '⏹';
+        if (calibText) calibText.textContent = 'Stop Category Training';
+      } else {
+        if (calibBtn) calibBtn.className = 'w-full min-h-[48px] py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 shadow-sm transition active:scale-[0.99]';
+        if (calibIcon) calibIcon.textContent = '🎙️';
+        if (calibText) calibText.textContent = 'Start Category & Command Training';
+      }
+
+      if (isNumberSweeping) {
+        if (sweepBtn) sweepBtn.className = 'min-h-[38px] px-3 py-1 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-extrabold flex items-center gap-1 transition mic-active';
+        if (sweepIcon) sweepIcon.textContent = '⏹';
+        if (sweepText) sweepText.textContent = 'Stop Sweep';
+      } else {
+        if (sweepBtn) sweepBtn.className = 'min-h-[38px] px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold flex items-center gap-1 transition';
+        if (sweepIcon) sweepIcon.textContent = '🎙️';
+        if (sweepText) sweepText.textContent = 'Sweep Count';
+      }
+
+      if (custBox) {
+        custBox.classList.toggle('hidden', !isCustomCalibrating);
+      }
+      if (custLbl && isCustomCalibrating) {
+        custLbl.textContent = customCalibTargetRaw;
+      }
+    }
+
+    function stopTrainerSession() {
+      isCalibrating = false;
+      isNumberSweeping = false;
+      isCustomCalibrating = false;
+      customCalibTargetRaw = '';
+      customCalibTargetNorm = '';
+      if (trainerRestartTimer) clearTimeout(trainerRestartTimer);
       try {
-        const rec = new SpeechRecognition();
+        if (trainerRecognition) trainerRecognition.stop();
+      } catch (e) {
+        // Ignore stop errors
+      }
+      trainerRecognition = null;
+      updateTrainerButtonsUI();
+    }
+
+    function startTrainerSession(mode) {
+      ensureAudioCtx();
+      if (!SpeechRecognitionClass) {
+        showToast('Speech recognition unavailable in this browser', 'error');
+        return;
+      }
+
+      if (shouldKeepListening || state.isListening) {
+        shouldKeepListening = false;
+        state.isListening = false;
+        if (restartTimer) clearTimeout(restartTimer);
+        try {
+          if (recognition) recognition.stop();
+        } catch (e) {
+          // Ignore
+        }
+        updateMicUI();
+      }
+
+      stopTrainerSession();
+
+      if (mode === 'core') {
+        isCalibrating = true;
+        appendCalibLog('🎙️ Started Category & Command Training.');
+      } else if (mode === 'numbers-sweep') {
+        isNumberSweeping = true;
+        appendCalibLog('🔢 Started 1–100 Sweep Count — speak numbers 1 to 100.');
+      } else if (mode === 'numbers-single') {
+        appendCalibLog(`🎯 Listening for number ${singleTeachNumber}...`);
+      } else if (mode === 'custom') {
+        isCustomCalibrating = true;
+        appendCalibLog(`⚡ Listening for custom target: "${customCalibTargetRaw}"...`);
+      }
+
+      updateTrainerButtonsUI();
+
+      const buildRec = () => {
+        const rec = new SpeechRecognitionClass();
         rec.continuous = true;
         rec.interimResults = false;
         rec.maxAlternatives = 3;
         rec.lang = state.voiceLang || 'en-IN';
 
         rec.onresult = (event) => {
-          let spoken = '';
           for (let i = event.resultIndex; i < event.results.length; i++) {
-            if (event.results[i][0]) {
-              spoken += ` ${event.results[i][0].transcript}`;
+            if (event.results[i].isFinal && event.results[i][0]) {
+              handleTrainerTranscript(event.results[i][0].transcript.trim());
             }
-          }
-          const cleanSpoken = spoken.trim();
-          if (!cleanSpoken) return;
-
-          const norm = normalizeText(cleanSpoken);
-
-          if (isSingleNumberListening && selectedTeachNumber !== null) {
-            learnSpokenAlias(cleanSpoken, String(selectedTeachNumber));
-            learnedNumbersSet.add(selectedTeachNumber);
-            appendCalibLog(`✓ Taught "${cleanSpoken}" → ${selectedTeachNumber}`);
-            playTone(880, 0.1, 0, 'sine', 0.18);
-            cancelSingleNumberTeach();
-            return;
-          }
-
-          if (isCustomListening && customActiveTarget) {
-            const normTarget = normalizeText(customActiveTarget) || customActiveTarget.toLowerCase();
-            learnSpokenAlias(cleanSpoken, normTarget);
-            appendCalibLog(`✓ Learned "${cleanSpoken}" → "${normTarget}"`);
-            playTone(880, 0.1, 0, 'sine', 0.18);
-            stopAllTrainingMic();
-            return;
-          }
-
-          if (isSweepListening) {
-            const numMatches = norm.match(/\b(\d+)\b/g) || [];
-            let hitAny = false;
-            numMatches.forEach(tok => {
-              const n = parseInt(tok, 10);
-              if (n >= 1 && n <= 100) {
-                learnedNumbersSet.add(n);
-                hitAny = true;
-              }
-            });
-            if (hitAny) {
-              appendCalibLog(`✓ Heard "${cleanSpoken}" → [${norm}]`);
-              playTone(920, 0.08, 0, 'sine', 0.16);
-              renderNumberFlashcards();
-            }
-            return;
-          }
-
-          if (isCalibListening) {
-            const item = CALIBRATION_PROMPTS[calibIndex] || CALIBRATION_PROMPTS[0];
-            learnSpokenAlias(cleanSpoken, item.norm);
-            calibPassCount++;
-            appendCalibLog(`Pass ${calibPassCount}/${CALIB_PASSES_REQUIRED} (${item.prompt}): "${cleanSpoken}" → [${norm}]`);
-            playTone(780 + calibPassCount * 60, 0.08, 0, 'triangle', 0.16);
-
-            if (calibPassCount >= CALIB_PASSES_REQUIRED) {
-              calibPassCount = 0;
-              calibIndex = (calibIndex + 1) % CALIBRATION_PROMPTS.length;
-            }
-            renderCalibrationPrompt();
           }
         };
 
-        rec.onerror = () => {
-          // Allow onend to restart if still active
+        rec.onerror = (event) => {
+          if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+            stopTrainerSession();
+            showToast('Microphone permission denied', 'error');
+          }
         };
 
         rec.onend = () => {
-          if (isCalibListening || isSweepListening || isCustomListening || isSingleNumberListening) {
-            setTimeout(() => {
-              if (!trainerRecognition) return;
+          const stillActive = isCalibrating || isNumberSweeping || isCustomCalibrating || singleTeachNumber !== null;
+          if (stillActive) {
+            trainerRestartTimer = setTimeout(() => {
               try {
-                trainerRecognition.start();
+                trainerRecognition = buildRec();
+                if (trainerRecognition) trainerRecognition.start();
               } catch (e) {
-                // Ignore restart race
+                // Retry
               }
-            }, 200);
+            }, 140);
           }
         };
 
-        trainerRecognition = rec;
-        rec.start();
+        return rec;
+      };
+
+      try {
+        trainerRecognition = buildRec();
+        trainerRecognition.start();
       } catch (e) {
+        stopTrainerSession();
         showToast('Could not start trainer microphone', 'error');
       }
     }
 
-    function toggleCalibrationMic() {
-      ensureAudioCtx();
-      if (!SpeechRecognition) {
-        showToast('Speech Recognition unavailable in this browser', 'info');
-        return;
-      }
-      if (isCalibListening) {
-        stopAllTrainingMic();
-        return;
-      }
-      stopAllTrainingMic();
-      isCalibListening = true;
+    function openTrainerModal() {
+      const modal = document.getElementById('trainerModal');
       renderCalibrationPrompt();
-      startTrainerSpeechEngine();
+      renderNumberFlashcards();
+      updateLearnedDrawerUI();
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
     }
 
-    function toggleNumberSweepMic() {
-      ensureAudioCtx();
-      if (!SpeechRecognition) {
-        showToast('Speech Recognition unavailable in this browser', 'info');
+    function closeTrainerModal() {
+      stopTrainerSession();
+      closeSingleNumberTeach(false);
+      const modal = document.getElementById('trainerModal');
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    function handleCustomCalibSubmit(event) {
+      event.preventDefault();
+      const inp = document.getElementById('customCalibTargetInput');
+      const raw = (inp ? inp.value : '').trim();
+      if (!raw) {
+        showToast('Enter or tap a target phrase first', 'error');
         return;
       }
-      if (isSweepListening) {
-        stopAllTrainingMic();
+      customCalibTargetRaw = raw;
+      customCalibTargetNorm = normalizeText(raw) || raw.toLowerCase();
+      startTrainerSession('custom');
+    }
+
+    function copyCalibrationLog() {
+      const box = document.getElementById('calibTranscriptBox');
+      const txt = box ? box.value.trim() : '';
+      if (!txt) {
+        showToast('Training log is empty', 'error');
         return;
       }
-      stopAllTrainingMic();
-      isSweepListening = true;
-      const sweepBtn = document.getElementById('numbersSweepBtn');
-      const sweepText = document.getElementById('numbersSweepText');
-      if (sweepBtn) sweepBtn.classList.add('bg-rose-600', 'text-white', 'mic-active');
-      if (sweepText) sweepText.textContent = 'Stop Sweep';
-      startTrainerSpeechEngine();
+      const ok = copyTextToClipboard(txt);
+      showToast(ok ? 'Copied training log' : 'Unable to copy log', ok ? 'success' : 'error');
     }
 
     // =========================================================================
-    // 10. EXPLICIT EVENT WIRING & INITIALIZATION
+    // 10. EVENT WIRING & INITIALIZATION
     // =========================================================================
-    function wireAllEventListeners() {
+    function wireEvents() {
       document.getElementById('toastOkBtn')?.addEventListener('click', hideToast);
 
       document.getElementById('headerMainSetBtn')?.addEventListener('click', () => openPackageModal('main'));
-      document.getElementById('gsheetHeaderBtn')?.addEventListener('click', openGoogleSheetModal);
-      document.getElementById('langSelect')?.addEventListener('change', handleLanguageChange);
-      document.getElementById('audioToggleBtn')?.addEventListener('click', toggleAudioMode);
-      document.getElementById('openTrainerBtn')?.addEventListener('click', openTrainerModal);
-      document.getElementById('jumpSheetBtn')?.addEventListener('click', jumpToSheetSection);
-
       document.getElementById('cardMainSetBtn')?.addEventListener('click', () => openPackageModal('main'));
+      document.getElementById('subPacketSetBtn')?.addEventListener('click', () => openPackageModal('sub'));
+      document.getElementById('newDirectBtn')?.addEventListener('click', startNextDirectPacket);
+
       document.getElementById('polyToggleBtn')?.addEventListener('click', () => toggleModifier('polyester'));
       document.getElementById('inchToggleBtn')?.addEventListener('click', () => toggleModifier('inch44'));
 
-      document.getElementById('tapClearModeBtn')?.addEventListener('click', toggleTapClearMode);
-      document.getElementById('newDirectBtn')?.addEventListener('click', startNextDirectPacket);
-      document.getElementById('subPacketSetBtn')?.addEventListener('click', () => openPackageModal('sub'));
-
       document.querySelectorAll('.cat-col-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const cat = btn.dataset.cat;
-          if (cat) handleCategoryButtonTap(cat);
-        });
+        btn.addEventListener('click', () => handleCategoryButtonTap(btn.dataset.cat));
+      });
+      document.getElementById('tapClearModeBtn')?.addEventListener('click', toggleTapClearMode);
+
+      document.querySelectorAll('.qty-pill').forEach(btn => {
+        btn.addEventListener('click', () => selectTapQty(parseInt(btn.dataset.qty, 10)));
       });
 
-      document.querySelectorAll('.qty-pill[data-qty]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          const q = parseInt(btn.dataset.qty, 10);
-          if (q > 0) selectTapQty(q);
-        });
-      });
-
-      const customQtyEl = document.getElementById('customQtyInput');
-      if (customQtyEl) {
-        customQtyEl.addEventListener('input', (e) => handleCustomQty(e.target.value));
-        customQtyEl.addEventListener('keydown', (e) => {
+      const customQtyInput = document.getElementById('customQtyInput');
+      if (customQtyInput) {
+        customQtyInput.addEventListener('input', (e) => handleCustomQty(e.target.value));
+        customQtyInput.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
             applyCustomQtyNow();
@@ -4640,55 +4899,56 @@ function doPost(e) {
         });
       }
 
+      document.getElementById('micBtn')?.addEventListener('click', toggleVoiceListening);
+      document.getElementById('dockMicBtn')?.addEventListener('click', toggleVoiceListening);
       document.getElementById('cardUndoBtn')?.addEventListener('click', undoLastBatch);
-      document.getElementById('micBtn')?.addEventListener('click', toggleMic);
-      document.getElementById('dockMicBtn')?.addEventListener('click', toggleMic);
       document.getElementById('dockUndoBtn')?.addEventListener('click', undoLastBatch);
+
+      document.getElementById('langSelect')?.addEventListener('change', handleLanguageChange);
+      document.getElementById('audioToggleBtn')?.addEventListener('click', toggleAudioMode);
+      document.getElementById('jumpSheetBtn')?.addEventListener('click', jumpToSheetSection);
+
       document.getElementById('simForm')?.addEventListener('submit', handleSimulatedSubmit);
 
       document.getElementById('tabSummaryBtn')?.addEventListener('click', () => switchSheetTab('summary'));
       document.getElementById('tabPartyBillBtn')?.addEventListener('click', () => switchSheetTab('partyBill'));
       document.getElementById('tabRawBtn')?.addEventListener('click', () => switchSheetTab('raw'));
-      document.getElementById('gsheetQuickSyncBtn')?.addEventListener('click', () => {
-        if (!gsheetState.url) {
-          openGoogleSheetModal();
-        } else {
-          pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), false);
-        }
-      });
-      document.getElementById('copySheetsBtn')?.addEventListener('click', copyForGoogleSheets);
-      document.getElementById('downloadCsvBtn')?.addEventListener('click', downloadCSV);
-      document.getElementById('clearLogsBtn')?.addEventListener('click', clearAllLogs);
 
-      // Persistent Google Sheets Modal Controls
+      document.getElementById('gsheetHeaderBtn')?.addEventListener('click', openGoogleSheetModal);
+      document.getElementById('gsheetQuickSyncBtn')?.addEventListener('click', handleQuickSyncButton);
       document.getElementById('closeGsheetModalBtn')?.addEventListener('click', closeGoogleSheetModal);
-      document.getElementById('copyPermanentSheetLinkBtn')?.addEventListener('click', copyPermanentSheetLink);
-      document.getElementById('gsheetConnectForm')?.addEventListener('submit', handleConnectAndTestGoogleSheet);
+      document.getElementById('gsheetConnectForm')?.addEventListener('submit', handleGoogleSheetConnectSubmit);
       document.getElementById('gsheetChangeLinkBtn')?.addEventListener('click', enableChangeGoogleSheetLink);
       document.getElementById('gsheetDisconnectBtn')?.addEventListener('click', disconnectGoogleSheet);
+      document.getElementById('copyPermanentSheetLinkBtn')?.addEventListener('click', copyPermanentSheetLink);
       document.getElementById('gsheetAutoSyncCheck')?.addEventListener('change', (e) => {
         gsheetState.autoSync = Boolean(e.target.checked);
         saveGoogleSheetSettings();
+        showToast(gsheetState.autoSync ? 'Auto-Sync enabled' : 'Auto-Sync paused', 'info');
         if (gsheetState.autoSync && gsheetState.url) {
           scheduleGoogleSheetAutoSync();
         }
       });
       document.getElementById('gsheetPushNowBtn')?.addEventListener('click', () => {
         if (!gsheetState.url) {
-          showToast('Paste and connect your Google Sheet URL first', 'error');
+          openGoogleSheetModal();
           return;
         }
-        pushPayloadToGoogleSheet(buildGoogleSheetSyncPayload(), false);
+        safeSyncWithGoogleSheet({ silent: false, allowInitialPull: true });
       });
-      document.getElementById('gsheetPullNowBtn')?.addEventListener('click', pullFromGoogleSheet);
-      document.getElementById('copyAppsScriptCodeBtn')?.addEventListener('click', copyAppsScriptCode);
-      window.addEventListener('online', () => {
-        if (gsheetState.url && gsheetState.hasPending) {
-          flushPendingGoogleSheetSync(true);
-        }
+      document.getElementById('gsheetPullNowBtn')?.addEventListener('click', handlePullFromGoogleSheet);
+      document.getElementById('copyAppsScriptCodeBtn')?.addEventListener('click', () => {
+        const ok = copyTextToClipboard(APPS_SCRIPT_TEMPLATE);
+        showToast(ok ? 'Copied ready-to-use Code.gs script' : 'Unable to copy script automatically', ok ? 'success' : 'error');
       });
 
+      document.getElementById('copySheetsBtn')?.addEventListener('click', copyForGoogleSheets);
+      document.getElementById('downloadCsvBtn')?.addEventListener('click', downloadCSV);
+      document.getElementById('clearLogsBtn')?.addEventListener('click', clearAllLogs);
+
       document.getElementById('partyBillFileInput')?.addEventListener('change', handlePartyBillFileImport);
+      document.getElementById('copyPartyBillTsvBtn')?.addEventListener('click', copyPartyBillTSV);
+      document.getElementById('downloadPartyBillXlsxBtn')?.addEventListener('click', downloadPartyBillXLSX);
       document.getElementById('importReplaceBtn')?.addEventListener('click', () => {
         if (pendingImportPayload) {
           commitImportedPackets(pendingImportPayload.packets, pendingImportPayload.fileName, 'replace');
@@ -4700,8 +4960,7 @@ function doPost(e) {
         }
       });
       document.getElementById('importCancelBtn')?.addEventListener('click', hideImportChoiceBanner);
-      document.getElementById('copyPartyBillTsvBtn')?.addEventListener('click', copyPartyBillTSV);
-      document.getElementById('downloadPartyBillXlsxBtn')?.addEventListener('click', downloadPartyBillXLSX);
+
       document.getElementById('partyBillLessInput')?.addEventListener('input', (e) => {
         partyBillState.lessBillAmt = parseSheetNum(e.target.value);
         savePartyBillPrefs();
@@ -4710,26 +4969,25 @@ function doPost(e) {
       });
 
       document.getElementById('rawTableBody')?.addEventListener('click', (e) => {
-        const delBtn = e.target.closest('.raw-del-btn');
-        if (delBtn) {
-          const idNum = Number(delBtn.dataset.delId);
-          deleteSingleRow(idNum);
+        const btn = e.target.closest('.raw-del-btn');
+        if (btn && btn.dataset.delId) {
+          deleteSingleRow(btn.dataset.delId);
         }
       });
 
       document.getElementById('summaryTableBody')?.addEventListener('click', (e) => {
-        const metaBtn = e.target.closest('.pivot-meta-btn');
-        if (metaBtn) {
-          const gIdx = parseInt(metaBtn.dataset.metaIdx, 10);
-          if (!Number.isNaN(gIdx)) openPivotMetaEdit(gIdx);
-          return;
-        }
         const cellBtn = e.target.closest('.pivot-cell-btn');
         if (cellBtn) {
-          const gIdx = parseInt(cellBtn.dataset.pivotIdx, 10);
+          const idx = parseInt(cellBtn.dataset.pivotIdx, 10);
           const cat = cellBtn.dataset.pivotCat;
-          const curVal = parseInt(cellBtn.dataset.pivotVal, 10) || 0;
-          if (!Number.isNaN(gIdx) && cat) openPivotCellEdit(gIdx, cat, curVal);
+          const val = parseInt(cellBtn.dataset.pivotVal, 10) || 0;
+          openPivotCellEdit(idx, cat, val);
+          return;
+        }
+        const metaBtn = e.target.closest('.pivot-meta-btn');
+        if (metaBtn) {
+          const idx = parseInt(metaBtn.dataset.metaIdx, 10);
+          openPivotMetaEdit(idx);
         }
       });
 
@@ -4743,86 +5001,106 @@ function doPost(e) {
       document.getElementById('pivotVoiceMainBtn')?.addEventListener('click', () => startPivotVoiceInput('main'));
       document.getElementById('pivotVoiceSubBtn')?.addEventListener('click', () => startPivotVoiceInput('sub'));
 
+      document.getElementById('openTrainerBtn')?.addEventListener('click', openTrainerModal);
       document.getElementById('closeTrainerModalBtn')?.addEventListener('click', closeTrainerModal);
       document.getElementById('trainerTabCoreBtn')?.addEventListener('click', () => switchTrainerTab('core'));
       document.getElementById('trainerTabNumbersBtn')?.addEventListener('click', () => switchTrainerTab('numbers'));
       document.getElementById('trainerTabCustomBtn')?.addEventListener('click', () => switchTrainerTab('custom'));
-      document.getElementById('calibPrevBtn')?.addEventListener('click', prevCalibPrompt);
-      document.getElementById('calibSkipBtn')?.addEventListener('click', nextCalibPrompt);
-      document.getElementById('calibToggleBtn')?.addEventListener('click', toggleCalibrationMic);
-      document.getElementById('numbersSweepBtn')?.addEventListener('click', toggleNumberSweepMic);
-      document.getElementById('resetFlashcardsBtn')?.addEventListener('click', resetCountFlashcards);
-      document.getElementById('markNumberOkBtn')?.addEventListener('click', markSelectedNumberGreen);
-      document.getElementById('cancelNumberTeachBtn')?.addEventListener('click', cancelSingleNumberTeach);
 
-      document.getElementById('countFlashcardGrid')?.addEventListener('click', (e) => {
-        const tile = e.target.closest('.teach-num-tile');
-        if (tile) {
-          const num = parseInt(tile.dataset.teachNum, 10);
-          if (!Number.isNaN(num)) startTeachSingleNumber(num);
+      document.getElementById('calibPrevBtn')?.addEventListener('click', () => stepCalibrationPrompt(-1));
+      document.getElementById('calibSkipBtn')?.addEventListener('click', () => stepCalibrationPrompt(1));
+      document.getElementById('calibToggleBtn')?.addEventListener('click', () => {
+        if (isCalibrating) {
+          stopTrainerSession();
+          showToast('Category training stopped', 'info');
+        } else {
+          startTrainerSession('core');
         }
       });
 
-      document.querySelectorAll('.custom-tok-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-          if (btn.dataset.token) appendCustomToken(btn.dataset.token);
-        });
+      document.getElementById('numbersSweepBtn')?.addEventListener('click', toggleNumberSweep);
+      document.getElementById('resetFlashcardsBtn')?.addEventListener('click', resetNumberFlashcards);
+      document.getElementById('markNumberOkBtn')?.addEventListener('click', () => closeSingleNumberTeach(true));
+      document.getElementById('cancelNumberTeachBtn')?.addEventListener('click', () => closeSingleNumberTeach(false));
+      document.getElementById('countFlashcardGrid')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.flashcard-num-btn');
+        if (btn && btn.dataset.flashNum) {
+          openSingleNumberTeach(parseInt(btn.dataset.flashNum, 10));
+        }
       });
 
-      document.getElementById('customCalibForm')?.addEventListener('submit', addCustomCalibPrompt);
-      document.getElementById('clearCustomBuilderBtn')?.addEventListener('click', clearCustomBuilderInput);
-      document.getElementById('stopCustomListenBtn')?.addEventListener('click', stopAllTrainingMic);
-      document.getElementById('toggleLearnedDrawerBtn')?.addEventListener('click', toggleLearnedRulesDrawer);
-      document.getElementById('copyCalibLogBtn')?.addEventListener('click', copyCalibrationTranscript);
-      document.getElementById('resetAllRulesBtn')?.addEventListener('click', clearLearnedAliases);
+      document.getElementById('customTokenButtons')?.addEventListener('click', (e) => {
+        const btn = e.target.closest('.custom-tok-btn');
+        if (!btn || !btn.dataset.token) return;
+        const inp = document.getElementById('customCalibTargetInput');
+        if (!inp) return;
+        const tok = btn.dataset.token;
+        inp.value = inp.value.trim() ? `${inp.value.trim()} ${tok}` : tok;
+        inp.focus();
+      });
+      document.getElementById('clearCustomBuilderBtn')?.addEventListener('click', () => {
+        const inp = document.getElementById('customCalibTargetInput');
+        if (inp) inp.value = '';
+      });
+      document.getElementById('customCalibForm')?.addEventListener('submit', handleCustomCalibSubmit);
+      document.getElementById('stopCustomListenBtn')?.addEventListener('click', stopTrainerSession);
 
+      document.getElementById('toggleLearnedDrawerBtn')?.addEventListener('click', toggleLearnedRulesDrawer);
       document.getElementById('learnedRulesList')?.addEventListener('click', (e) => {
-        const delBtn = e.target.closest('.del-alias-btn');
-        if (delBtn) {
-          const phrase = delBtn.dataset.delAlias;
-          if (phrase && learnedAliases[phrase] !== undefined) {
-            delete learnedAliases[phrase];
-            saveLearnedAliases();
-            renderLearnedRulesDrawer();
-          }
+        const btn = e.target.closest('.del-rule-btn');
+        if (btn && btn.dataset.delRule) {
+          deleteLearnedRule(btn.dataset.delRule);
+        }
+      });
+      document.getElementById('copyCalibLogBtn')?.addEventListener('click', copyCalibrationLog);
+      document.getElementById('resetAllRulesBtn')?.addEventListener('click', resetAllLearnedRules);
+
+      window.addEventListener('online', () => {
+        if (gsheetState.url && gsheetState.hasPending) {
+          flushPendingGoogleSheetQueue(true);
         }
       });
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-      try {
-        const hashLinkedUrl = consumeSheetLinkFromHash();
-        wireAllEventListeners();
-        loadStateFromStorage();
-        loadPartyBillPrefs();
-        loadGoogleSheetSettings();
+    function initApp() {
+      const consumedHashUrl = consumeSheetLinkFromHash();
+      loadStateFromStorage();
+      loadPartyBillPrefs();
+      loadGoogleSheetSettings();
 
-        const langSel = document.getElementById('langSelect');
-        if (langSel && state.voiceLang) {
-          langSel.value = state.voiceLang;
-        }
+      const langSel = document.getElementById('langSelect');
+      if (langSel) langSel.value = state.voiceLang || 'en-IN';
 
-        if (hashLinkedUrl && gsheetState.url) {
-          showToast('Auto-connected to linked Google Sheet', 'success');
-        }
-
-        if ('speechSynthesis' in window) {
-          window.speechSynthesis.getVoices();
-          window.speechSynthesis.onvoiceschanged = () => window.speechSynthesis.getVoices();
-        }
-
-        updateContextUI();
-        renderTables();
-        switchSheetTab(state.activeTab || 'summary');
-        renderCalibrationPrompt();
-        renderLearnedRulesDrawer();
-        if (gsheetState.url && gsheetState.hasPending) {
-          flushPendingGoogleSheetSync(true);
-        }
-      } catch (err) {
-        showToast('Initialization error — please reload', 'error');
+      const audioIcon = document.getElementById('audioModeIcon');
+      const audioLabel = document.getElementById('audioModeLabel');
+      if (state.audioMode === 'silent') {
+        if (audioIcon) audioIcon.textContent = '🔇';
+        if (audioLabel) audioLabel.textContent = 'Silent Flash';
+      } else {
+        if (audioIcon) audioIcon.textContent = '🔊';
+        if (audioLabel) audioLabel.textContent = 'Speed Audio';
       }
-    });
+
+      wireEvents();
+      updateContextUI();
+      renderTables();
+      switchSheetTab(state.activeTab || 'summary');
+
+      if (consumedHashUrl) {
+        showToast('Linked to Google Sheet via shared link', 'success');
+      }
+
+      if (gsheetState.url) {
+        // #1: Fresh device with empty logs pulls existing sheet rows first before pushing
+        if (!hasSyncedSheetBefore(gsheetState.url) && state.logs.length === 0) {
+          safeSyncWithGoogleSheet({ silent: true, forcePullOnly: true });
+        } else if (gsheetState.hasPending) {
+          flushPendingGoogleSheetQueue(true);
+        }
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', initApp);
   </script>
 </body>
 </html>
